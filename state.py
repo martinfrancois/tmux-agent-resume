@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import copy
 import fcntl
+import glob
 import hashlib
 import json
 import os
@@ -91,6 +92,11 @@ CODEX_THREAD_NAMES_QUERY = (
     "WHERE archived = 0 AND name IS NOT NULL AND name != ''"
 )
 BUSY_RE = re.compile(r"(?:Working.*?)?esc to interrupt", re.IGNORECASE | re.DOTALL)
+# A working Claude background agent writes its transcript at every tool call.
+# The window is longer than the longest foreground tool call (10 minutes).
+CLAUDE_BACKGROUND_AGENT_WINDOW_SECONDS = 15 * 60
+# Agents that a workflow starts keep their transcripts under workflows/<run>/.
+CLAUDE_AGENT_TRANSCRIPT_PATTERNS = ("agent-*.jsonl", "workflows/*/agent-*.jsonl")
 MANAGED_COMMAND_MARKER = "CODEX_TMUX_RESUME_HOOK=1"
 LEGACY_MANAGED_SCRIPT_FRAGMENT = "/.local/libexec/codex-tmux-resume/state.py"
 CONTINUE_PROMPT = os.environ.get("CODEX_TMUX_RESUME_PROMPT", "continue")
@@ -552,6 +558,30 @@ def root_claude_session_from_process(process_dir: Path) -> tuple[str | None, str
     return session_id_from_arguments(process_dir), None
 
 
+def claude_agent_transcript_dirs(session_id: str, transcript_path: Any) -> list[Path]:
+    if isinstance(transcript_path, str) and transcript_path:
+        return [Path(transcript_path).with_suffix("") / "subagents"]
+    return list((CLAUDE_HOME / "projects").glob(f"*/{glob.escape(session_id)}/subagents"))
+
+
+def modified_since(path: Path, cutoff: float) -> bool:
+    try:
+        return path.stat().st_mtime >= cutoff
+    except OSError:
+        return False
+
+
+def claude_background_agents_active(session_id: str, transcript_path: Any) -> bool:
+    """Claude ends its turn while background agents still work, and resumes when they report."""
+    cutoff = time.time() - CLAUDE_BACKGROUND_AGENT_WINDOW_SECONDS
+    return any(
+        modified_since(agent_transcript, cutoff)
+        for directory in claude_agent_transcript_dirs(session_id, transcript_path)
+        for pattern in CLAUDE_AGENT_TRANSCRIPT_PATTERNS
+        for agent_transcript in directory.glob(pattern)
+    )
+
+
 def read_only_rows(path: Path, query: str, parameters: tuple[Any, ...] = ()) -> list[Any]:
     """Run one query without writing to, or waiting long on, an agent's database."""
     uri = f"{path.resolve().as_uri()}?mode=ro"
@@ -791,6 +821,8 @@ def agent_metadata(
         if authoritative_hook_busy
         else pane_screen_is_busy(pane_id)
     )
+    if agent == "claude" and not was_running:
+        was_running = claude_background_agents_active(session_id, transcript_path)
     metadata = {
         "session_id": session_id,
         "was_running": was_running,

@@ -22,6 +22,7 @@ OTHER_SESSION = "abcdef12-1234-1234-1234-123456789abc"
 @pytest.fixture
 def isolated_state(tmp_path, monkeypatch):
     monkeypatch.setattr(state, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(state, "CLAUDE_HOME", tmp_path / "claude")
     monkeypatch.setattr(state, "LOCK_PATH", tmp_path / "lock")
     monkeypatch.setattr(state, "HOOK_LOCK_PATH", tmp_path / "hook-lock")
     monkeypatch.setattr(state, "HOOK_STATE_PATH", tmp_path / "hooks.json")
