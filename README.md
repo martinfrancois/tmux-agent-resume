@@ -17,6 +17,9 @@ See the [setup runbook](docs/setup.md) to install and uninstall it and the
 The script restores missing tmux sessions and skips sessions that already
 exist. It reopens saved conversations by ID. It continues interrupted turns
 only when `CODEX_TMUX_RESUME_AUTO_CONTINUE` is `interrupted`.
+A Claude conversation also counts as interrupted when its turn had ended but
+its background agents were still working: Claude ends the turn while it waits
+for them, and a reboot ends them, so nothing would report back.
 Codex goal handling preserves the distinction between active, paused, and
 blocked goals.
 
@@ -76,7 +79,7 @@ All settings are environment variables. The units set them, and
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CODEX_TMUX_RESUME_CODEX_PERMISSION_MODE` | `inherit` | Saved bypass flags replay in either mode. Without one, `inherit` uses Codex's config and `bypass` adds `--dangerously-bypass-approvals-and-sandbox`. |
-| `CODEX_TMUX_RESUME_AUTO_CONTINUE` | `never` | `never` reopens conversations and waits for you. `interrupted` also sends the prompt below to conversations that were mid-turn at snapshot time. |
+| `CODEX_TMUX_RESUME_AUTO_CONTINUE` | `never` | `never` reopens conversations and waits for you. `interrupted` also sends the prompt below to conversations that were mid-turn at snapshot time, and to Claude conversations whose background agents were working then. |
 | `CODEX_TMUX_RESUME_PROMPT` | `continue` | The prompt sent when `AUTO_CONTINUE` is `interrupted`. |
 | `CODEX_TMUX_RESUME_CODEX_BIN`, `CODEX_TMUX_RESUME_CLAUDE_BIN`, `CODEX_TMUX_RESUME_TMUX_BIN` | found on `PATH` | Executables to use. |
 | `CODEX_TMUX_RESUME_TMUX_SOCKET` | tmux default | Socket path passed to `tmux -S`. |
@@ -143,6 +146,7 @@ Claude Code:
 - `$CLAUDE_CONFIG_DIR/settings.json` hooks for `SessionStart` (matcher `startup|resume|clear|compact`), `UserPromptSubmit` and `Stop`, with the `Stop` handler printing `{}`.
 - The [`permission_mode` hook field](https://code.claude.com/docs/en/hooks#common-input-fields), when present. Accepted values are `default`, `manual`, `plan`, `acceptEdits`, `auto`, `dontAsk`, and `bypassPermissions`.
 - Transcripts under `$CLAUDE_CONFIG_DIR/projects/` named `<uuid>.jsonl`.
+- Agent transcripts named `agent-*.jsonl` in the `<uuid>/subagents/` directory next to a conversation's transcript, or in `<uuid>/subagents/workflows/<run>/` for agents that a workflow started. The script reads only their modification times.
 
 ## Limitations
 
@@ -150,6 +154,7 @@ Claude Code:
 - A session that exists at restore time is skipped as a whole, even if some of its panes are back at a shell. Resume those by hand with the printed command.
 - Layouts are restored by pane count and position. A window whose pane sizes fall below tmux's minimum keeps the tiled layout.
 - Busy detection for conversations without hook records reads the last 20 screen lines, so a conversation that hides that text is treated as idle.
+- A Claude background agent counts as working when its transcript changed in the 15 minutes before the snapshot. An agent that finished within that time still counts, so its conversation gets the continue prompt. A background shell command without an agent doesn't count.
 - Claude mode changes made inside the UI are recorded on the next prompt submission or turn completion. A change followed immediately by a reboot has no hook record. Old snapshots that already lost the bypass setting cannot reconstruct it.
 - The Codex update step is a single attempt per boot. A stuck installer is killed after 180 seconds.
 
