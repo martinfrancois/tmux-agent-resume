@@ -55,12 +55,12 @@ Codex replays a saved bypass flag when present. Without one, `inherit` uses
 Codex's own approval and sandbox settings, and `bypass` adds the bypass flag.
 
 Codex panes may share the app-server daemon. When the TUI process does not own
-its transcript, the snapshot matches the pane's terminal title to the unique
-thread name in Codex's state database. An absent or ambiguous match is left
-unrestored instead of guessing.
-The supported title layout is `<thread name> | codex`, optionally preceded by
-Codex's activity glyph. Fixed title segments do not identify a conversation;
-other layouts remain unidentified unless process metadata supplies the ID.
+its transcript, the snapshot can read the thread ID from the pane's terminal
+title. Set `tui.terminal_title` as shown in the [setup runbook](docs/setup.md)
+to identify unnamed threads and threads with the same name. Codex can shorten
+the ID in the title, so the script checks the prefix against the state database.
+The older `<thread name> | codex` layout still works for unique names.
+An absent or ambiguous match leaves the pane unrestored.
 
 For such a pane, the snapshot does not fall back to the session ID that Codex
 hooks recorded. Hooks can run inside the shared daemon, which files them under
@@ -136,17 +136,17 @@ Codex CLI:
 - `codex resume <uuid> [prompt]`, `codex update`, `-c check_for_update_on_startup=false`, `--dangerously-bypass-approvals-and-sandbox`, and `CODEX_NON_INTERACTIVE=1` for the unattended update.
 - `$CODEX_HOME/hooks.json` with `SessionStart`, `UserPromptSubmit` and `Stop` handlers in the same shape as Claude Code's, and a `session_id` field in each event.
 - Session files under `$CODEX_HOME/sessions/` whose first line is a `session_meta` record with `payload.id`, `payload.originator` in `codex-tui` or `codex_cli_rs`, and `payload.source` equal to `cli` or `vscode`.
-- `$CODEX_HOME/state_5.sqlite` with thread IDs, names, and rollout paths for unique title matching. Issue [#4](https://github.com/martinfrancois/tmux-agent-resume/issues/4) tracks replacing this internal lookup.
+- `$CODEX_HOME/state_5.sqlite` with thread IDs, names, and rollout paths for title matching. Issue [#4](https://github.com/martinfrancois/tmux-agent-resume/issues/4) tracks replacing this internal lookup.
 - `$CODEX_HOME/goals_1.sqlite` with a `thread_goals(thread_id, status)` table for goal-aware resumes.
 - The text `esc to interrupt` on screen while a turn runs, used only for panes without hook records.
 
 Claude Code:
 
 - `claude --resume <uuid> [prompt]`, and `--resume`, `-r` or `--session-id` on the command line of a running process.
-- `$CLAUDE_CONFIG_DIR/settings.json` hooks for `SessionStart` (matcher `startup|resume|clear|compact`), `UserPromptSubmit` and `Stop`, with the `Stop` handler printing `{}`.
+- `$CLAUDE_CONFIG_DIR/settings.json` hooks for `SessionStart` (matcher `startup|resume|clear|compact`), `UserPromptSubmit`, `Stop` and `SubagentStop`. The two stop handlers record whether [`background_tasks`](https://code.claude.com/docs/en/hooks#stop-input) lists a running or pending subagent, workflow or teammate.
 - The [`permission_mode` hook field](https://code.claude.com/docs/en/hooks#common-input-fields), when present. Accepted values are `default`, `manual`, `plan`, `acceptEdits`, `auto`, `dontAsk`, and `bypassPermissions`.
 - Transcripts under `$CLAUDE_CONFIG_DIR/projects/` named `<uuid>.jsonl`.
-- Agent transcripts named `agent-*.jsonl` in the `<uuid>/subagents/` directory next to a conversation's transcript, or in `<uuid>/subagents/workflows/<run>/` for agents that a workflow started. The script reads only their modification times.
+- Agent transcripts named `agent-*.jsonl` in the `<uuid>/subagents/` directory next to a conversation's transcript, or in `<uuid>/subagents/workflows/<run>/` for agents that a workflow started. The script uses their modification times when no hook task list is available.
 
 ## Limitations
 
@@ -154,7 +154,7 @@ Claude Code:
 - A session that exists at restore time is skipped as a whole, even if some of its panes are back at a shell. Resume those by hand with the printed command.
 - Layouts are restored by pane count and position. A window whose pane sizes fall below tmux's minimum keeps the tiled layout.
 - Busy detection for conversations without hook records reads the last 20 screen lines, so a conversation that hides that text is treated as idle.
-- A Claude background agent counts as working when its transcript changed in the 15 minutes before the snapshot. An agent that finished within that time still counts, so its conversation gets the continue prompt. A background shell command without an agent doesn't count.
+- Without a Claude hook task list, an agent whose transcript changed in the previous 15 minutes counts as working. This can continue a conversation whose agent already finished or miss an agent that stayed quiet for longer. Background shell commands alone do not trigger continuation.
 - Claude mode changes made inside the UI are recorded on the next prompt submission or turn completion. A change followed immediately by a reboot has no hook record. Old snapshots that already lost the bypass setting cannot reconstruct it.
 - The Codex update step is a single attempt per boot. A stuck installer is killed after 180 seconds.
 

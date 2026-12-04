@@ -175,6 +175,46 @@ class ManagedLauncherTests(unittest.TestCase):
 
 
 class UpdateTests(unittest.TestCase):
+    def test_codex_snapshot_uses_thread_id_when_names_collide(self):
+        first = "12345678-1234-1234-1234-123456789abc"
+        selected = "87654321-4321-4321-4321-cba987654321"
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "state.sqlite"
+            with sqlite3.connect(database) as connection:
+                connection.execute(
+                    "CREATE TABLE threads (id TEXT, name TEXT, rollout_path TEXT, archived INTEGER)"
+                )
+                connection.executemany("INSERT INTO threads VALUES (?, ?, ?, 0)", [
+                    (first, "Same name", "/first.jsonl"),
+                    (selected, "Same name", "/selected.jsonl"),
+                ])
+            pane = {"pane_id": "%1", "pane_current_command": "codex"}
+            with patch.object(state, "CODEX_STATE_DB_PATH", database), \
+                 patch.object(state, "pane_screen_is_busy", return_value=False), \
+                 patch.object(state, "codex_goal_status", return_value=None):
+                for title in (
+                    f"codex | {selected} | Same name",
+                    f"⠋ codex | {selected[:29]}... | Same name",
+                    f"[ ! ] Action Required | codex | {selected[:29]}...",
+                ):
+                    with self.subTest(title=title):
+                        pane["pane_title"] = title
+                        metadata = state.agent_metadata("codex", pane, {}, "server", {})
+                        self.assertEqual(metadata["session_id"], selected)
+                        self.assertEqual(metadata["transcript_path"], "/selected.jsonl")
+                collision = selected[:29] + "1111111"
+                with sqlite3.connect(database) as connection:
+                    connection.execute("INSERT INTO threads VALUES (?, ?, ?, 0)",
+                                       (collision, "Another name", "/collision.jsonl"))
+                self.assertEqual(
+                    state.codex_session_from_pane_title(f"codex | {selected[:29]}... | Another name"),
+                    (None, None),
+                )
+                self.assertEqual(
+                    state.codex_session_from_pane_title(f"codex | {selected} | Another name"),
+                    (selected, "/selected.jsonl"),
+                )
+
     def test_title_lookup_does_not_match_fixed_or_partial_segments(self):
         wrong = "12345678-1234-1234-1234-123456789abc"
         right = "87654321-4321-4321-4321-cba987654321"
