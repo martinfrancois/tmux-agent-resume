@@ -33,6 +33,18 @@ systemctl --user enable --now codex-tmux-resume.service codex-tmux-resume.timer
 `configure-hooks` edits Codex's `hooks.json` and Claude's `settings.json` to
 register the script's handlers. It preserves unrelated hook handlers.
 
+Add this setting to Codex's `config.toml`. If the file already has a `[tui]`
+section, put the setting in that section.
+
+```toml
+[tui]
+terminal_title = ["activity", "app-name", "thread-id", "thread-name"]
+```
+
+The thread ID lets the snapshot distinguish threads that share a name. This
+title layout was checked with Codex 0.174. After changing it, start or resume
+Codex again so its pane emits the new title.
+
 Codex only runs hook handlers it has been told to trust. `codex --help`
 documents `--dangerously-bypass-hook-trust` as the way around that, which this
 tool does not use. Start Codex once by hand after `configure-hooks` and accept
@@ -115,10 +127,10 @@ Inspect service output with:
 journalctl --user -u codex-tmux-resume.service -u codex-tmux-resume-snapshot.service
 ```
 
-To update an existing installation, rerun the file installation commands and
-`systemctl --user daemon-reload`. New launcher processes use the new script;
-already running launchers retain the code they loaded. A reboot is not required
-to install the files. Installing the unit templates again replaces the settings
+To update an existing installation, rerun the file installation commands,
+`configure-hooks` and `systemctl --user daemon-reload`. New launcher processes
+use the new script. Already running launchers retain the code they loaded.
+Installing the unit templates again replaces the settings
 in `codex-tmux-resume.service`, so set any value you changed there again before
 the reload.
 

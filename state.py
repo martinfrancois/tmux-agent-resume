@@ -91,12 +91,21 @@ CODEX_THREAD_NAMES_QUERY = (
     "SELECT id, rollout_path, name FROM threads "
     "WHERE archived = 0 AND name IS NOT NULL AND name != ''"
 )
+CODEX_THREAD_ID_QUERY = "SELECT id, rollout_path, archived FROM threads WHERE id GLOB ? LIMIT 2"
+CODEX_UUID_PREFIX = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-"
+# Codex 0.174 truncates the title's thread-id item to 29 characters plus "...".
+CODEX_TITLE_THREAD_ID_RE = re.compile(
+    r"^(?:● )?(?:(?:[\u2800-\u28ff] |\[ [!.] \] Action Required \| ))?"
+    rf"codex \| ({CODEX_UUID_PREFIX}[0-9a-f]{{5}}(?:[0-9a-f]{{7}}|\.\.\.))"
+    r"(?= \| |$)"
+)
 BUSY_RE = re.compile(r"(?:Working.*?)?esc to interrupt", re.IGNORECASE | re.DOTALL)
 # A working Claude background agent writes its transcript at every tool call.
 # The window is longer than the longest foreground tool call (10 minutes).
 CLAUDE_BACKGROUND_AGENT_WINDOW_SECONDS = 15 * 60
 # Agents that a workflow starts keep their transcripts under workflows/<run>/.
 CLAUDE_AGENT_TRANSCRIPT_PATTERNS = ("agent-*.jsonl", "workflows/*/agent-*.jsonl")
+CLAUDE_BACKGROUND_AGENT_TYPES = ("subagent", "workflow", "teammate")
 MANAGED_COMMAND_MARKER = "CODEX_TMUX_RESUME_HOOK=1"
 LEGACY_MANAGED_SCRIPT_FRAGMENT = "/.local/libexec/codex-tmux-resume/state.py"
 CONTINUE_PROMPT = os.environ.get("CODEX_TMUX_RESUME_PROMPT", "continue")
@@ -572,7 +581,7 @@ def modified_since(path: Path, cutoff: float) -> bool:
 
 
 def claude_background_agents_active(session_id: str, transcript_path: Any) -> bool:
-    """Claude ends its turn while background agents still work, and resumes when they report."""
+    """Estimate background activity when Claude did not supply a task list."""
     cutoff = time.time() - CLAUDE_BACKGROUND_AGENT_WINDOW_SECONDS
     return any(
         modified_since(agent_transcript, cutoff)
@@ -641,6 +650,15 @@ def codex_session_from_pane_title(pane_title: str) -> tuple[str | None, str | No
     if not pane_title or not CODEX_STATE_DB_PATH.exists():
         return None, None
     try:
+        thread_id = CODEX_TITLE_THREAD_ID_RE.match(pane_title)
+        if thread_id:
+            pattern = thread_id[1].replace("...", "*")
+            matches = read_only_rows(CODEX_STATE_DB_PATH, CODEX_THREAD_ID_QUERY, (pattern,))
+            if len(matches) == 1 and matches[0][2] == 0:
+                session_id, transcript_path, _archived = matches[0]
+                if re.fullmatch(rf"{CODEX_UUID_PREFIX}[0-9a-f]{{12}}", session_id):
+                    return session_id, transcript_path
+            return None, None
         rows = read_only_rows(CODEX_STATE_DB_PATH, CODEX_THREAD_NAMES_QUERY)
     except (OSError, sqlite3.Error):
         return None, None
@@ -822,7 +840,13 @@ def agent_metadata(
         else pane_screen_is_busy(pane_id)
     )
     if agent == "claude" and not was_running:
-        was_running = claude_background_agents_active(session_id, transcript_path)
+        background_agents = (
+            hook_entry.get("background_agents_active") if cached_session_id == session_id else None
+        )
+        was_running = (
+            background_agents if isinstance(background_agents, bool)
+            else claude_background_agents_active(session_id, transcript_path)
+        )
     metadata = {
         "session_id": session_id,
         "was_running": was_running,
@@ -972,6 +996,21 @@ def snapshot_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def claude_hook_background_agents(event: dict[str, Any]) -> bool | None:
+    tasks = event.get("background_tasks")
+    if not isinstance(tasks, list):
+        return None
+    # SubagentStop can fire while the agent that is stopping is still registered.
+    stopped_agent = event.get("agent_id") if event.get("hook_event_name") == "SubagentStop" else None
+    return any(
+        isinstance(task, dict)
+        and task.get("type") in CLAUDE_BACKGROUND_AGENT_TYPES
+        and task.get("status") in ("pending", "running")
+        and (stopped_agent is None or task.get("id") != stopped_agent)
+        for task in tasks
+    )
+
+
 def hook_command(args: argparse.Namespace) -> int:
     try:
         event = json.load(sys.stdin)
@@ -989,10 +1028,22 @@ def hook_command(args: argparse.Namespace) -> int:
             panes = server.setdefault("panes", {})
             entry = panes.get(pane_id, {})
             previous_session_id = entry.get("session_id")
+            if event_name == "SubagentStop":
+                background_agents = claude_hook_background_agents(event)
+                if (
+                    args.agent == entry.get("agent") == "claude"
+                    and previous_session_id == session_id
+                    and background_agents is not None
+                ):
+                    entry["background_agents_active"] = background_agents
+                    atomic_write_json(HOOK_STATE_PATH, state)
+                print("{}")
+                return 0
             if previous_session_id != session_id or entry.get("agent") != args.agent:
                 entry = {}
             elif event_name == "SessionStart" and event.get("source") != "compact":
                 entry.pop("permission_mode", None)
+                entry.pop("background_agents_active", None)
                 if not entry.get("managed_launcher"):
                     entry.pop("launch_options", None)
             entry.update({
@@ -1017,9 +1068,15 @@ def hook_command(args: argparse.Namespace) -> int:
                 entry["busy"] = True
             elif event_name == "Stop":
                 entry["busy"] = False
+                if args.agent == "claude":
+                    background_agents = claude_hook_background_agents(event)
+                    if background_agents is None:
+                        entry.pop("background_agents_active", None)
+                    else:
+                        entry["background_agents_active"] = background_agents
             panes[pane_id] = entry
             atomic_write_json(HOOK_STATE_PATH, state)
-    if event_name == "Stop":
+    if event_name in ("Stop", "SubagentStop"):
         # Stop hooks require JSON output on successful exit.
         print("{}")
     return 0
@@ -1122,6 +1179,8 @@ def configure_agent_hooks(path: Path, agent: str) -> bool:
     })
     hooks.setdefault("UserPromptSubmit", []).append({"hooks": [managed_hook(command)]})
     hooks.setdefault("Stop", []).append({"hooks": [managed_hook(command)]})
+    if agent == "claude":
+        hooks.setdefault("SubagentStop", []).append({"hooks": [managed_hook(command)]})
     current = read_json(path, None)
     if current == document:
         print(f"{display_name} hooks already configured in {path}.")

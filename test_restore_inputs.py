@@ -164,6 +164,7 @@ class HookConfigurationTests(unittest.TestCase):
             self.assertIn("hook --agent claude", stop_commands[1])
             self.assertEqual(document["hooks"]["SessionStart"][0]["matcher"], "startup|resume|clear|compact")
             self.assertIn("UserPromptSubmit", document["hooks"])
+            self.assertIn("hook --agent claude", document["hooks"]["SubagentStop"][0]["hooks"][0]["command"])
             self.assertFalse(state.configure_agent_hooks(settings, "claude"))
             self.assertEqual(json.loads(settings.read_text()), document)
 
