@@ -1496,7 +1496,7 @@ def codex_resume_prompt(goal_status: str | None, continue_turn: bool) -> str | N
     return CONTINUE_PROMPT if continue_turn else None
 
 
-def prepare_codex_update(executable: str) -> bool:
+def prepare_codex_update(executable: str, *, network_checked: bool = False) -> bool:
     """Attempt one unattended update per boot before any managed Codex resumes."""
     STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     marker = STATE_DIR / "update-boot.json"
@@ -1506,6 +1506,10 @@ def prepare_codex_update(executable: str) -> bool:
         previous = read_json(marker, {})
         if current_boot and previous.get("boot_id") == current_boot:
             return previous.get("status") == 0
+        # An idle pane can win the lock before the network comes up.
+        # Its update result applies to every restored pane this boot.
+        if not network_checked:
+            wait_for_network("chatgpt.com", timeout=30)
         print("Checking for a Codex update before resuming the saved session...", flush=True)
         status = None
         try:
@@ -1561,7 +1565,7 @@ def launch_command(args: argparse.Namespace) -> int:
         print(f"{args.agent} executable not found; opening a shell instead", file=sys.stderr)
         return launch_shell(cwd)
     if args.agent == "codex":
-        update_succeeded = prepare_codex_update(executable)
+        update_succeeded = prepare_codex_update(executable, network_checked=resumes_work)
         command = [executable]
         if not update_succeeded:
             command.extend(["-c", "check_for_update_on_startup=false"])
