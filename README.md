@@ -1,9 +1,8 @@
 # tmux-agent-resume
 
-Restore tmux layouts and saved Codex or Claude conversations after a Linux
-reboot. A systemd user service restores the saved panes, and a timer refreshes
-the snapshot every five minutes. Agent hooks record conversation IDs and
-whether a turn was running.
+Restore tmux layouts and saved Codex, Claude Code, Grok Build and Antigravity
+CLI conversations after a Linux reboot. A systemd user service restores the
+saved panes. A timer refreshes the snapshot every five minutes.
 
 The repository contains the installed script, its regression tests, an
 invented example snapshot, and systemd unit templates. Installation paths and
@@ -31,6 +30,19 @@ value may follow its option as the next argument or after `=`, as in
 an attached value, as in `-mX`. For Claude, it saves `--model` in split or
 inline form, `--permission-mode`, and `--dangerously-skip-permissions`. It
 omits prompts, tokens, and other configuration arguments.
+
+For Grok and Antigravity, the snapshot checks the session lock held by the
+foreground client in each pane. This works when several panes share a working
+directory. If the client holds no session lock or several different ones, the
+pane reopens at a shell. The script never chooses the most recent chat in a
+directory. Start a conversation before testing a new Antigravity pane.
+
+Both clients keep explicit model, effort, sandbox and permission options.
+Grok also keeps `--no-plan`, `--no-memory`, `--no-subagents` and
+`--disable-web-search`. Changes made inside either UI are outside the
+saved command line. The script omits prompts, custom rules and settings.
+Only the selected client's own flags apply, including Grok's `--always-approve`
+and Antigravity's `--dangerously-skip-permissions`.
 
 Claude hooks also record the permission mode reported at prompt submission
 and turn completion. That mode overrides the original launch options for the
@@ -81,8 +93,9 @@ All settings are environment variables. The units set them, and
 | `CODEX_TMUX_RESUME_CODEX_PERMISSION_MODE` | `inherit` | Saved bypass flags replay in either mode. Without one, `inherit` uses Codex's config and `bypass` adds `--dangerously-bypass-approvals-and-sandbox`. |
 | `CODEX_TMUX_RESUME_AUTO_CONTINUE` | `never` | `never` reopens conversations and waits for you. `interrupted` also sends the prompt below to conversations that were mid-turn at snapshot time, and to Claude conversations whose background agents were working then. |
 | `CODEX_TMUX_RESUME_PROMPT` | `continue` | The prompt sent when `AUTO_CONTINUE` is `interrupted`. |
-| `CODEX_TMUX_RESUME_CODEX_BIN`, `CODEX_TMUX_RESUME_CLAUDE_BIN`, `CODEX_TMUX_RESUME_TMUX_BIN` | found on `PATH` | Executables to use. |
+| `CODEX_TMUX_RESUME_CODEX_BIN`, `CODEX_TMUX_RESUME_CLAUDE_BIN`, `CODEX_TMUX_RESUME_GROK_BIN`, `CODEX_TMUX_RESUME_AGY_BIN`, `CODEX_TMUX_RESUME_TMUX_BIN` | found on `PATH` | Executables to use. |
 | `CODEX_TMUX_RESUME_TMUX_SOCKET` | tmux default | Socket path passed to `tmux -S`. |
+| `GROK_HOME` | `~/.grok` | Grok Build data directory. Use the same setting in the shell and both user services. |
 | `CODEX_HOME`, `CLAUDE_CONFIG_DIR` | `~/.codex`, `~/.claude` | Where the agents keep hooks, sessions and transcripts. |
 | `XDG_STATE_HOME` | `~/.local/state` | Parent of the `codex-tmux-resume` state directory. |
 
@@ -148,12 +161,18 @@ Claude Code:
 - Transcripts under `$CLAUDE_CONFIG_DIR/projects/` named `<uuid>.jsonl`.
 - Agent transcripts named `agent-*.jsonl` in the `<uuid>/subagents/` directory next to a conversation's transcript, or in `<uuid>/subagents/workflows/<run>/` for agents that a workflow started. The script uses their modification times when no hook task list is available.
 
+Grok Build 2.0.15 and Antigravity CLI 1.5.30:
+
+- Grok holds `$GROK_HOME/agent-host/session-leases/<uuid>.lock` and resumes with `grok --resume <uuid> [-- <prompt>]`.
+- Antigravity holds `~/.gemini/antigravity-cli/presence/<uuid>.lock` and resumes with `agy --conversation <uuid> [--prompt-interactive <prompt>]`.
+- The snapshot checks the last nonblank screen line for Grok's `Ctrl+c:cancel` or Antigravity's `esc to cancel`. If the shortcut is hidden, the script reopens the chat without a continuation prompt.
+
 ## Limitations
 
 - Grouped tmux sessions and linked windows stop the snapshot with an error.
 - A session that exists at restore time is skipped as a whole, even if some of its panes are back at a shell. Resume those by hand with the printed command.
 - Layouts are restored by pane count and position. A window whose pane sizes fall below tmux's minimum keeps the tiled layout.
-- Busy detection for conversations without hook records reads the last 20 screen lines, so a conversation that hides that text is treated as idle.
+- Busy detection for Codex and Claude conversations without hook records reads the last 20 screen lines, so a conversation that hides that text is treated as idle.
 - Without a Claude hook task list, an agent whose transcript changed in the previous 15 minutes counts as working. This can continue a conversation whose agent already finished or miss an agent that stayed quiet for longer. Background shell commands alone do not trigger continuation.
 - Claude mode changes made inside the UI are recorded on the next prompt submission or turn completion. A change followed immediately by a reboot has no hook record. Old snapshots that already lost the bypass setting cannot reconstruct it.
 - The Codex update step is a single attempt per boot. A stuck installer is killed after 180 seconds.

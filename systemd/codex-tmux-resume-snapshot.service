@@ -1,5 +1,5 @@
 [Unit]
-Description=Save lightweight tmux, Codex, and Claude resume metadata
+Description=Save lightweight tmux and agent resume metadata
 Requires=codex-tmux-resume.service
 After=codex-tmux-resume.service
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=Restore tmux and interrupted Codex and Claude sessions after reboot
+Description=Restore tmux panes and agent conversations after reboot
 Documentation=https://github.com/martinfrancois/tmux-agent-resume
 
 [Service]

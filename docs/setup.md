@@ -5,9 +5,16 @@
 Use a Linux account with Python 3.10 or newer, tmux, and a working systemd user
 manager. The script reads `/proc` and uses `fcntl`, so it does not run on macOS
 or Windows. It needs no Python packages; the tests need the `pytest` version
-pinned in `requirements.txt`. Install and authenticate Codex or Claude under
-that account before enabling restoration. Codex must support `codex update` and
+pinned in `requirements.txt`. Install and authenticate the agents you
+use under that account. Codex installations need `codex update` and
 `check_for_update_on_startup=false`.
+
+Grok Build (`grok`) and Antigravity CLI (`agy`) need no hooks. Make sure
+both services can find each installed executable on `PATH`, or set
+`CODEX_TMUX_RESUME_GROK_BIN` and `CODEX_TMUX_RESUME_AGY_BIN` to absolute
+paths. To upgrade an existing Codex or Claude installation with those
+executables already on the service path, replace `state.py` and run the
+snapshot service. Leave the running restore service and live panes alone.
 
 The unit templates expect `/usr/bin/python3`, `/usr/bin/tmux`, and agent
 executables in `~/.local/bin`. Edit the templates before installation if those
@@ -29,6 +36,9 @@ systemctl --user daemon-reload
 python3 ~/.local/libexec/codex-tmux-resume/state.py snapshot --reason installation
 systemctl --user enable --now codex-tmux-resume.service codex-tmux-resume.timer
 ```
+
+Skip `configure-hooks` and the Codex configuration below if you only use Grok
+or Antigravity.
 
 `configure-hooks` edits Codex's `hooks.json` and Claude's `settings.json` to
 register the script's handlers. It preserves unrelated hook handlers.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Persist and restore tmux topology plus Codex and Claude sessions."""
+"""Persist and restore tmux topology and interactive agent conversations."""
 
 from __future__ import annotations
 
@@ -52,6 +52,15 @@ CODEX_STATE_DB_PATH = CODEX_HOME / "state_5.sqlite"
 TMUX_EXE = os.environ.get("CODEX_TMUX_RESUME_TMUX_BIN") or shutil.which("tmux") or "tmux"
 CODEX_EXE = os.environ.get("CODEX_TMUX_RESUME_CODEX_BIN") or shutil.which("codex")
 CLAUDE_EXE = os.environ.get("CODEX_TMUX_RESUME_CLAUDE_BIN") or shutil.which("claude")
+GROK_EXE = os.environ.get("CODEX_TMUX_RESUME_GROK_BIN") or shutil.which("grok")
+AGY_EXE = os.environ.get("CODEX_TMUX_RESUME_AGY_BIN") or shutil.which("agy")
+GROK_HOME = Path(os.environ.get("GROK_HOME", HOME / ".grok")).expanduser()
+SESSION_LOCK_DIRS = {
+    "grok": GROK_HOME / "agent-host/session-leases",
+    "agy": HOME / ".gemini/antigravity-cli/presence",
+}
+AGENT_NAMES = {"codex": "Codex", "claude": "Claude", "grok": "Grok", "agy": "Antigravity"}
+AGENTS = tuple(AGENT_NAMES)
 ENV_EXE = shutil.which("env") or "/usr/bin/env"
 TMUX_SOCKET = os.environ.get("CODEX_TMUX_RESUME_TMUX_SOCKET") or None
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}$")
@@ -77,10 +86,26 @@ LAUNCH_VALUE_OPTIONS: dict[str, dict[str, re.Pattern[str]]] = {
         "--config": CODEX_PROVIDER_OVERRIDE_RE,
     },
     "claude": {"--model": CODEX_MODEL_RE, "--permission-mode": CLAUDE_PERMISSION_MODE_RE},
+    "grok": {
+        "--model": CODEX_MODEL_RE, "-m": CODEX_MODEL_RE,
+        "--permission-mode": re.compile(r"default|acceptEdits|auto|dontAsk|bypassPermissions|plan"),
+        "--reasoning-effort": CODEX_MODEL_RE, "--effort": CODEX_MODEL_RE,
+        "--sandbox": CODEX_PROFILE_RE,
+    },
+    "agy": {
+        "--model": CODEX_MODEL_RE,
+        "--mode": re.compile(r"accept-edits|auto|plan"),
+        "--effort": re.compile(r"none|low|medium|high|xhigh|max"),
+    },
 }
 LAUNCH_FLAGS = {
     "codex": set(CODEX_BYPASS_FLAGS),
     "claude": {"--dangerously-skip-permissions"},
+    "grok": {
+        "--always-approve", "--yolo", "--dangerously-skip-permissions",
+        "--no-plan", "--no-memory", "--no-subagents", "--disable-web-search",
+    },
+    "agy": {"--dangerously-skip-permissions", "--sandbox"},
 }
 # Codex prefixes the thread name with a spinner or status glyph of a few
 # characters; a longer prefix is other title text.
@@ -307,8 +332,8 @@ def tmux_server_key(value: str | None, server_pid: str | None = None) -> str | N
     return ",".join(identity)
 
 
-def proc_agent_index(agent: str) -> dict[tuple[str, str], list[Path]]:
-    matches: dict[tuple[str, str], list[Path]] = {}
+def proc_agent_indexes() -> dict[str, dict[tuple[str, str], list[Path]]]:
+    matches: dict[str, dict[tuple[str, str], list[Path]]] = {agent: {} for agent in AGENTS}
     server_keys: dict[str, str | None] = {}
     proc = Path("/proc")
     try:
@@ -320,7 +345,7 @@ def proc_agent_index(agent: str) -> dict[tuple[str, str], list[Path]]:
             continue
         try:
             comm = (candidate / "comm").read_text().strip()
-            if comm != agent:
+            if comm not in matches:
                 continue
             environment_items = (candidate / "environ").read_bytes().split(b"\0")
             environment = {}
@@ -335,11 +360,12 @@ def proc_agent_index(agent: str) -> dict[tuple[str, str], list[Path]]:
                     server_keys[tmux_value] = tmux_server_key(tmux_value)
                 server_key = server_keys[tmux_value]
                 if server_key:
-                    matches.setdefault((server_key, pane_id), []).append(candidate)
+                    matches[comm].setdefault((server_key, pane_id), []).append(candidate)
         except (OSError, UnicodeError):
             continue
-    for processes in matches.values():
-        processes.sort(key=lambda path: int(path.name))
+    for index in matches.values():
+        for processes in index.values():
+            processes.sort(key=lambda path: int(path.name))
     return matches
 
 
@@ -491,6 +517,20 @@ def launch_options_from_arguments(agent: str, arguments: list[str]) -> list[str]
         argument = arguments[index]
         if argument == "--":
             break
+        if agent == "agy":
+            # Go's flag parser accepts either dash form and explicit boolean overrides.
+            if re.match(r"^-[^-].", argument):
+                argument = "-" + argument
+            if argument in {"-i", "--prompt-interactive"}:
+                index += 2
+                continue
+            name, equals, value = argument.partition("=")
+            if name in flags and equals and value in {
+                "1", "t", "T", "true", "True", "TRUE", "0", "f", "F", "false", "False", "FALSE",
+            }:
+                options.append(argument)
+                index += 1
+                continue
         if argument in flags:
             options.append(argument)
             index += 1
@@ -678,6 +718,60 @@ def pane_screen_is_busy(pane_id: str) -> bool:
     return result.returncode == 0 and bool(BUSY_RE.search(result.stdout))
 
 
+def foreground_session_id(process: Path, lock_dir: Path) -> str | None:
+    """Read the one session lease held by this client, never a directory-wide last session."""
+    sessions = set()
+    try:
+        directory = lock_dir.resolve()
+        for descriptor in (process / "fd").iterdir():
+            try:
+                target = Path(os.readlink(descriptor))
+            except FileNotFoundError:
+                continue
+            if target.parent != directory or target.suffix != ".lock":
+                continue
+            try:
+                session_id = str(uuid.UUID(target.stem))
+            except ValueError:
+                continue
+            if target.stem == session_id:
+                sessions.add(session_id)
+    except OSError:
+        return None
+    return next(iter(sessions)) if len(sessions) == 1 else None
+
+
+def interactive_metadata(agent: str, pane_id: str, processes: list[Path]) -> dict[str, Any] | None:
+    clients = []
+    for process in processes:
+        status = process_stat(process)
+        if status is None or status[1] != status[2] or status[2] <= 0:
+            continue
+        arguments = process_arguments(process)[1:]
+        if any(arg.partition("=")[0] in {"-p", "--print", "--single", "--prompt",
+                                          "--prompt-file", "--prompt-json"} for arg in arguments):
+            continue
+        clients.append((process, arguments))
+    if not clients:
+        return None
+    unknown = {"session_id": None, "was_running": False, "warning": "session ID unavailable"}
+    if len(clients) != 1:
+        return unknown
+    process, arguments = clients[0]
+    session_id = foreground_session_id(process, SESSION_LOCK_DIRS[agent])
+    if not session_id:
+        return unknown
+    # Only inspect the live footer. Past replies can quote the cancel shortcut.
+    result = tmux(["capture-pane", "-p", "-t", pane_id], check=False)
+    footer = result.stdout.rstrip().rpartition("\n")[2] if result.returncode == 0 else ""
+    marker = r"^\s*esc to cancel\b" if agent == "agy" else r"\bCtrl\+c:cancel\b"
+    return {
+        "session_id": session_id,
+        "was_running": bool(re.search(marker, footer, re.IGNORECASE)),
+        "launch_options": launch_options_from_arguments(agent, arguments),
+    }
+
+
 def managed_launcher_matches_pane(
     agent: str, pane: dict[str, str], entry: Any,
 ) -> bool:
@@ -743,6 +837,9 @@ def agent_metadata(
         if agent == "codex":
             metadata["goal_status"] = codex_goal_status(hook_entry["session_id"])
         return metadata
+
+    if agent in SESSION_LOCK_DIRS:
+        return interactive_metadata(agent, pane_id, processes)
 
     cached_session_id = hook_entry.get("session_id") if isinstance(hook_entry, dict) else None
     session_id = None
@@ -893,10 +990,7 @@ def collect_snapshot(reason: str) -> dict[str, Any] | None:
     ))
     hooks = load_hook_state()
     server_key = tmux_server_key(topology[0]["socket_path"], topology[0]["pid"]) if topology else None
-    process_indexes = {
-        agent: proc_agent_index(agent) if topology else {}
-        for agent in ("codex", "claude")
-    }
+    process_indexes = proc_agent_indexes() if topology else {}
 
     sessions_by_id: dict[str, dict[str, Any]] = {}
     windows_by_id: dict[tuple[str, str], dict[str, Any]] = {}
@@ -928,13 +1022,11 @@ def collect_snapshot(reason: str) -> dict[str, Any] | None:
             "index": int(pane["pane_index"]),
             "path": pane["pane_current_path"] or str(HOME),
             "active": pane["pane_active"] == "1",
-            "codex": agent_metadata(
-                "codex", pane, hooks, server_key, process_indexes["codex"]
-            ) if server_key else None,
-            "claude": agent_metadata(
-                "claude", pane, hooks, server_key, process_indexes["claude"]
-            ) if server_key else None,
         }
+        for agent in AGENTS:
+            pane_record[agent] = agent_metadata(
+                agent, pane, hooks, server_key, process_indexes[agent]
+            ) if server_key else None
         window["panes"].append(pane_record)
 
     sessions = list(sessions_by_id.values())
@@ -1218,12 +1310,11 @@ def remove_agent_hooks(path: Path, agent: str) -> bool:
 
 
 def pane_launch_command(pane: dict[str, Any]) -> str | None:
-    agent = "codex"
-    metadata = pane.get(agent)
-    if not isinstance(metadata, dict) or not metadata.get("session_id"):
-        agent = "claude"
+    for agent in AGENTS:
         metadata = pane.get(agent)
-    if not isinstance(metadata, dict) or not metadata.get("session_id"):
+        if isinstance(metadata, dict) and metadata.get("session_id"):
+            break
+    else:
         return None
     environment = {
         "HOME": str(HOME),
@@ -1234,6 +1325,9 @@ def pane_launch_command(pane: dict[str, Any]) -> str | None:
         "CODEX_TMUX_RESUME_TMUX_BIN": TMUX_EXE,
         "CODEX_TMUX_RESUME_CODEX_BIN": CODEX_EXE or "",
         "CODEX_TMUX_RESUME_CLAUDE_BIN": CLAUDE_EXE or "",
+        "CODEX_TMUX_RESUME_GROK_BIN": GROK_EXE or "",
+        "CODEX_TMUX_RESUME_AGY_BIN": AGY_EXE or "",
+        "GROK_HOME": str(GROK_HOME),
         "CODEX_TMUX_RESUME_TMUX_SOCKET": TMUX_SOCKET or "",
         "CODEX_TMUX_RESUME_PROMPT": CONTINUE_PROMPT,
         "CODEX_TMUX_RESUME_CODEX_PERMISSION_MODE": CODEX_PERMISSION_MODE,
@@ -1550,17 +1644,18 @@ def launch_command(args: argparse.Namespace) -> int:
         goal_status = codex_goal_status(args.session_id)
     resumes_work = (
         args.continue_turn
-        if args.agent == "claude"
+        if args.agent != "codex"
         else goal_status == "active"
         or (args.continue_turn and goal_status not in GOAL_PROMPT_STATUSES)
     )
     record_managed_launcher(args.agent, args.session_id, str(cwd), resumes_work, launch_options)
     if resumes_work:
-        host = "chatgpt.com" if args.agent == "codex" else "api.anthropic.com"
-        wait_for_network(host)
+        hosts = {"codex": "chatgpt.com", "claude": "api.anthropic.com",
+                 "grok": "grok.com", "agy": "antigravity.google"}
+        wait_for_network(hosts[args.agent])
 
-    executable = CODEX_EXE if args.agent == "codex" else CLAUDE_EXE
-    display_name = args.agent.capitalize()
+    executable = {"codex": CODEX_EXE, "claude": CLAUDE_EXE, "grok": GROK_EXE, "agy": AGY_EXE}[args.agent]
+    display_name = AGENT_NAMES[args.agent]
     if not executable or not Path(executable).is_file() or not os.access(executable, os.X_OK):
         print(f"{args.agent} executable not found; opening a shell instead", file=sys.stderr)
         return launch_shell(cwd)
@@ -1575,8 +1670,14 @@ def launch_command(args: argparse.Namespace) -> int:
         command.extend(["resume", args.session_id])
         prompt = codex_resume_prompt(goal_status, args.continue_turn)
     else:
-        command = [executable, *launch_options, "--resume", args.session_id]
+        resume = "--conversation" if args.agent == "agy" else "--resume"
+        command = [executable, *launch_options, resume, args.session_id]
         prompt = CONTINUE_PROMPT if args.continue_turn else None
+        if prompt is not None and args.agent == "agy":
+            command.append("--prompt-interactive")
+        elif prompt is not None and args.agent == "grok":
+            # Otherwise a prompt like "update" invokes the Grok subcommand.
+            command.append("--")
     if prompt is not None:
         command.append(prompt)
     print(f"Resuming {display_name} session {args.session_id}", flush=True)
@@ -1608,24 +1709,30 @@ def status_command(_: argparse.Namespace) -> int:
         sessions = snapshot.get("sessions", [])
         all_panes = snapshot_panes(snapshot)
         panes = len(all_panes)
-        codex_panes = sum(1 for pane in all_panes if (pane.get("codex") or {}).get("session_id"))
-        claude_panes = sum(1 for pane in all_panes if (pane.get("claude") or {}).get("session_id"))
+        counts = {
+            agent: sum(1 for pane in all_panes if (pane.get(agent) or {}).get("session_id"))
+            for agent in AGENTS
+        }
+        agent_counts = ", ".join(
+            f"{count} {AGENT_NAMES[agent]} panes" for agent, count in counts.items()
+            if count or agent in ("codex", "claude")
+        )
         active_turns = sum(
             1 for pane in all_panes
-            if any((pane.get(agent) or {}).get("was_running") for agent in ("codex", "claude"))
+            if any((pane.get(agent) or {}).get("was_running") for agent in AGENTS)
         )
         active_goals = sum(
             1 for pane in all_panes if (pane.get("codex") or {}).get("goal_status") == "active"
         )
         unresolved_panes = sum(
             1 for pane in all_panes
-            if any((pane.get(agent) or {}).get("warning") for agent in ("codex", "claude"))
+            if any((pane.get(agent) or {}).get("warning") for agent in AGENTS)
         )
         digest = hashlib.sha256(json.dumps(semantic_snapshot(snapshot), sort_keys=True).encode()).hexdigest()[:12]
         print(f"captured: {snapshot.get('captured_at')} ({snapshot.get('reason')})")
         print(
             f"contents: {len(sessions)} sessions, {panes} panes, "
-            f"{codex_panes} Codex panes, {claude_panes} Claude panes, "
+            f"{agent_counts}, "
             f"{active_turns} active turns, {active_goals} active goals"
         )
         print(f"semantic hash: {digest}")
@@ -1664,7 +1771,7 @@ def parser() -> argparse.ArgumentParser:
     restore_parser.set_defaults(func=restore_command)
 
     launch_parser = sub.add_parser("launch")
-    launch_parser.add_argument("--agent", choices=("codex", "claude"), default="codex")
+    launch_parser.add_argument("--agent", choices=AGENTS, default="codex")
     launch_parser.add_argument("--session-id", required=True)
     launch_parser.add_argument("--cwd", required=True)
     launch_parser.add_argument("--continue-turn", action="store_true")
