@@ -1,5 +1,5 @@
 [Unit]
-Description=Periodically snapshot tmux, Codex, and Claude resume metadata
+Description=Periodically snapshot tmux and agent resume metadata
 
 [Timer]
 OnBootSec=5min

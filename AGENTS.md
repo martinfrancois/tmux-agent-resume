@@ -1,8 +1,9 @@
 # AGENTS.md
 
-tmux-agent-resume restores tmux layouts and reopens saved Codex or Claude Code
-conversations after a Linux reboot. `state.py` is the whole tool; the README
-and `docs/setup.md` describe how it is installed and what it depends on.
+tmux-agent-resume restores tmux layouts and reopens saved Codex, Claude Code,
+Grok Build and Antigravity CLI conversations after a Linux reboot.
+`state.py` is the whole tool. The README and `docs/setup.md` describe how to
+install it and what it depends on.
 
 ## Checks
 
