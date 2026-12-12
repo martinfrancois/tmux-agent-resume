@@ -524,10 +524,14 @@ class UpdateTests(unittest.TestCase):
                                       goal_status="complete", continue_turn=False)
             with patch.object(state, "CODEX_EXE", "/bin/false"), \
                  patch.object(state, "STATE_DIR", root), \
+                 patch.object(state.socket, "getaddrinfo", side_effect=OSError()), \
+                 patch.object(state, "time") as clock, \
                  patch.object(state, "record_managed_launcher"), \
                  patch.object(state, "launch_shell", return_value=0), \
                  patch.object(state.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                clock.monotonic.side_effect = [0, 0, 30]
                 state.launch_command(args)
+            clock.sleep.assert_called_once_with(5)
             command = run.call_args.args[0]
             self.assertIn("check_for_update_on_startup=false", command)
             self.assertEqual(command[-2:], ["resume", "saved-conversation"])
@@ -536,6 +540,7 @@ class UpdateTests(unittest.TestCase):
     def test_timeout_stops_installer_children(self):
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(state, "STATE_DIR", Path(directory)), \
+             patch.object(state, "wait_for_network"), \
              patch.object(state.subprocess, "Popen") as popen, \
              patch.object(state.os, "killpg") as killpg:
             process = popen.return_value
@@ -575,7 +580,7 @@ class UpdateTests(unittest.TestCase):
                 state.restore_command(args)
             self.assertEqual(state.read_json(root / "recovery/test-boot.json", {}), snapshot)
 
-    def test_update_finishes_before_saved_session_resumes(self):
+    def test_idle_restore_waits_for_dns_before_the_first_update(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             events = root / "events"
@@ -596,14 +601,25 @@ class UpdateTests(unittest.TestCase):
             executable.chmod(0o700)
             args = argparse.Namespace(agent="codex", session_id="saved-conversation", cwd=directory,
                                       goal_status="complete", continue_turn=False)
-            with patch.object(state, "CODEX_EXE", str(executable)), \
+
+            def record_retry(seconds):
+                with events.open("a") as output:
+                    output.write("waiting for DNS\n")
+
+            with patch.object(state.socket, "getaddrinfo", side_effect=[OSError(), []]) as resolve, \
+                 patch.object(state, "time") as clock, \
+                 patch.object(state, "CODEX_EXE", str(executable)), \
                  patch.object(state, "STATE_DIR", root), \
                  patch.object(state, "record_managed_launcher"), \
                  patch.object(state, "launch_shell", return_value=0):
+                clock.monotonic.return_value = 0
+                clock.sleep.side_effect = record_retry
                 state.launch_command(args)
                 state.launch_command(args)
             self.assertEqual(events.read_text().splitlines(),
-                             ["updated", "resumed saved-conversation", "resumed saved-conversation"])
+                             ["waiting for DNS", "updated", "resumed saved-conversation",
+                              "resumed saved-conversation"])
+            self.assertEqual([call.args[0] for call in resolve.call_args_list], ["chatgpt.com"] * 2)
 
     def test_codex_resume_uses_shared_app_server_daemon(self):
         with tempfile.TemporaryDirectory() as directory:

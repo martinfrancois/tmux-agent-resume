@@ -12,6 +12,12 @@ saved Codex conversations. It attempts the update once per boot and holds a
 shared lock while doing so. Other restored Codex panes wait for that attempt
 to finish before launching.
 
+An idle pane that wins the lock retries DNS for `chatgpt.com` for 30 seconds.
+Panes continuing work already retry for five minutes before taking the lock.
+Both waits end when DNS succeeds. A lookup or five-second pause can run past
+the deadline. The launcher still tries the update if DNS never resolves.
+A recorded result skips the update and its DNS check.
+
 After a successful update check, the launcher resumes without a command-line
 configuration override, which lets Codex use its shared app-server daemon. If
 the update fails or exceeds 180 seconds, the launcher attempts to resume the
