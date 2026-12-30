@@ -85,8 +85,9 @@ a waiting launcher; newly started managed launchers record that identity.
 
 ## Configuration
 
-All settings are environment variables. The units set them, and
-`state.py launch` passes them on into the restored panes.
+All settings are environment variables. The unit templates set the standard
+path and binary defaults. Optional overrides can be added to the installed
+user service. `state.py launch` passes the settings on into the restored panes.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -97,7 +98,9 @@ All settings are environment variables. The units set them, and
 | `CODEX_TMUX_RESUME_TMUX_SOCKET` | tmux default | Socket path passed to `tmux -S`. |
 | `GROK_HOME` | `~/.grok` | Grok Build data directory. Use the same setting in the shell and both user services. |
 | `CODEX_HOME`, `CLAUDE_CONFIG_DIR` | `~/.codex`, `~/.claude` | Where the agents keep hooks, sessions and transcripts. |
+| `XDG_CONFIG_HOME` | `~/.config` | Configuration directory forwarded into restored panes. |
 | `XDG_STATE_HOME` | `~/.local/state` | Parent of the `codex-tmux-resume` state directory. |
+| `XDG_RUNTIME_DIR` | `/run/user/<uid>` | Parent of the `codex-tmux-resume` hook-state directory. If it isn't writable, hook records go to the state directory instead. Forwarded into restored panes only when already set. |
 
 Both `bypass` and `interrupted` mean an agent acts after a reboot without
 anyone at the keyboard. Turn them on only on a machine and user account where

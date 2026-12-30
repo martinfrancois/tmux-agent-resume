@@ -83,8 +83,8 @@ loginctl enable-linger "$USER"
 
 The templates use configuration and state directories under the user's home.
 For different directories, update `CODEX_HOME`, `CLAUDE_CONFIG_DIR`,
-`XDG_CONFIG_HOME`, and `XDG_STATE_HOME` consistently in both services and in the
-environment used for manual script commands.
+`GROK_HOME`, `XDG_CONFIG_HOME`, and `XDG_STATE_HOME` consistently in both
+services and in the environment used for manual script commands.
 
 ## Verify
 
