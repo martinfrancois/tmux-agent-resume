@@ -215,6 +215,32 @@ class UpdateTests(unittest.TestCase):
                     (selected, "/selected.jsonl"),
                 )
 
+    def test_archived_thread_id_prefix_does_not_hide_the_active_thread(self):
+        active = "87654321-4321-4321-4321-cba987654321"
+        archived = active[:29] + "1111111"
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "state.sqlite"
+            with sqlite3.connect(database) as connection:
+                connection.execute(
+                    "CREATE TABLE threads (id TEXT, name TEXT, rollout_path TEXT, archived INTEGER)"
+                )
+                connection.execute(
+                    "INSERT INTO threads VALUES (?, ?, ?, 1)",
+                    (archived, "Old work", "/archived.jsonl"),
+                )
+            with patch.object(state, "CODEX_STATE_DB_PATH", database):
+                title = f"codex | {active[:29]}... | Work"
+                self.assertEqual(state.codex_session_from_pane_title(title), (None, None))
+                with sqlite3.connect(database) as connection:
+                    connection.execute(
+                        "INSERT INTO threads VALUES (?, ?, ?, 0)",
+                        (active, "Work", "/active.jsonl"),
+                    )
+                self.assertEqual(
+                    state.codex_session_from_pane_title(title),
+                    (active, "/active.jsonl"),
+                )
+
     def test_title_lookup_does_not_match_fixed_or_partial_segments(self):
         wrong = "12345678-1234-1234-1234-123456789abc"
         right = "87654321-4321-4321-4321-cba987654321"

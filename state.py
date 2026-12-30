@@ -116,7 +116,7 @@ CODEX_THREAD_NAMES_QUERY = (
     "SELECT id, rollout_path, name FROM threads "
     "WHERE archived = 0 AND name IS NOT NULL AND name != ''"
 )
-CODEX_THREAD_ID_QUERY = "SELECT id, rollout_path, archived FROM threads WHERE id GLOB ? LIMIT 2"
+CODEX_THREAD_ID_QUERY = "SELECT id, rollout_path, archived FROM threads WHERE archived = 0 AND id GLOB ? LIMIT 2"
 CODEX_UUID_PREFIX = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-"
 # Codex 0.174 truncates the title's thread-id item to 29 characters plus "...".
 CODEX_TITLE_THREAD_ID_RE = re.compile(
