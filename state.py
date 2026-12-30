@@ -1752,34 +1752,38 @@ def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(description=__doc__)
     sub = root.add_subparsers(dest="command", required=True)
 
-    snapshot_parser = sub.add_parser("snapshot")
-    snapshot_parser.add_argument("--reason", default="manual")
+    snapshot_parser = sub.add_parser("snapshot", help="Save the current tmux layout and agent conversations")
+    snapshot_parser.add_argument("--reason", default="manual", help="Label stored with the snapshot (default: manual)")
     snapshot_parser.set_defaults(func=snapshot_command)
 
-    hook_parser = sub.add_parser("hook")
-    hook_parser.add_argument("--agent", choices=("codex", "claude"), default="codex")
+    hook_parser = sub.add_parser("hook", help="Record an agent hook event read from standard input")
+    hook_parser.add_argument("--agent", choices=("codex", "claude"), default="codex",
+                             help="Agent that sent the hook event (default: codex)")
     hook_parser.set_defaults(func=hook_command)
 
-    configure_parser = sub.add_parser("configure-hooks")
+    configure_parser = sub.add_parser("configure-hooks", help="Install this script's Codex and Claude hook handlers")
     configure_parser.set_defaults(func=configure_hooks_command)
 
-    remove_parser = sub.add_parser("remove-hooks")
+    remove_parser = sub.add_parser("remove-hooks", help="Remove hook handlers installed by configure-hooks")
     remove_parser.set_defaults(func=remove_hooks_command)
 
-    restore_parser = sub.add_parser("restore")
-    restore_parser.add_argument("--dry-run", action="store_true")
+    restore_parser = sub.add_parser("restore", help="Recreate saved tmux sessions that are not already running")
+    restore_parser.add_argument("--dry-run", action="store_true",
+                                help="Show the sessions that would be restored without creating them")
     restore_parser.set_defaults(func=restore_command)
 
-    launch_parser = sub.add_parser("launch")
-    launch_parser.add_argument("--agent", choices=AGENTS, default="codex")
-    launch_parser.add_argument("--session-id", required=True)
-    launch_parser.add_argument("--cwd", required=True)
-    launch_parser.add_argument("--continue-turn", action="store_true")
-    launch_parser.add_argument("--goal-status", choices=sorted(GOAL_STATUSES))
-    launch_parser.add_argument("--launch-options")
+    launch_parser = sub.add_parser("launch", help="Resume a saved agent conversation in the current pane")
+    launch_parser.add_argument("--agent", choices=AGENTS, default="codex", help="Agent to resume (default: codex)")
+    launch_parser.add_argument("--session-id", required=True, help="Conversation ID to resume")
+    launch_parser.add_argument("--cwd", required=True, help="Working directory for the resumed conversation")
+    launch_parser.add_argument("--continue-turn", action="store_true",
+                               help="Send the continue prompt after resuming an interrupted turn")
+    launch_parser.add_argument("--goal-status", choices=sorted(GOAL_STATUSES),
+                               help="Saved Codex goal status used when deciding whether to continue")
+    launch_parser.add_argument("--launch-options", help="JSON list of saved command-line options to replay")
     launch_parser.set_defaults(func=launch_command)
 
-    status_parser = sub.add_parser("status")
+    status_parser = sub.add_parser("status", help="Show the saved snapshot summary and Codex state warnings")
     status_parser.set_defaults(func=status_command)
     return root
 
