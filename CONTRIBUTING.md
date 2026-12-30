@@ -62,7 +62,7 @@ another open pull request already addresses, gets a comment and the
 ## Run the checks
 
 CI runs these on Python 3.12 and repeats the tests on 3.10. The tests need
-neither tmux nor a real agent. The last four lines are the synthetic example
+neither tmux nor a real agent. The last five lines are the synthetic example
 from the README's "Example" section; `status` prints the summary shown there.
 
 ```sh
@@ -72,6 +72,7 @@ python3 state.py --help
 python -m pytest
 XDG_STATE_HOME="$(mktemp -d)"
 export XDG_STATE_HOME
+export CODEX_HOME="$XDG_STATE_HOME/codex"
 install -D -m 600 examples/snapshot.json "$XDG_STATE_HOME/codex-tmux-resume/snapshot.json"
 python3 state.py status
 ```

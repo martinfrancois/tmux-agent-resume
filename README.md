@@ -119,6 +119,7 @@ touching your own state:
 ```sh
 XDG_STATE_HOME="$(mktemp -d)"
 export XDG_STATE_HOME
+export CODEX_HOME="$XDG_STATE_HOME/codex"
 install -D -m 600 examples/snapshot.json "$XDG_STATE_HOME/codex-tmux-resume/snapshot.json"
 python3 state.py status
 ```
