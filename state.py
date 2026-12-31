@@ -1134,6 +1134,8 @@ def hook_command(args: argparse.Namespace) -> int:
         event = json.load(sys.stdin)
     except json.JSONDecodeError:
         return 0
+    if not isinstance(event, dict):
+        return 0
     event_name = event.get("hook_event_name")
     pane_id = os.environ.get("TMUX_PANE")
     server_key = tmux_server_key(os.environ.get("TMUX"))
@@ -1167,10 +1169,12 @@ def hook_command(args: argparse.Namespace) -> int:
             entry.update({
                 "agent": args.agent,
                 "session_id": session_id,
-                "cwd": event.get("cwd"),
-                "transcript_path": event.get("transcript_path"),
                 "updated_at": now_iso(),
             })
+            for key in ("cwd", "transcript_path"):
+                value = event.get(key)
+                if isinstance(value, str) and value.strip():
+                    entry[key] = value
             mode = event.get("permission_mode")
             if args.agent == "claude" and isinstance(mode, str) and CLAUDE_PERMISSION_MODE_RE.fullmatch(mode):
                 entry["permission_mode"] = mode

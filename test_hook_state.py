@@ -112,3 +112,20 @@ def test_snapshot_removes_the_old_file_once_records_moved(state):
     with patch.object(state, "collect_snapshot", return_value=snapshot):
         state.snapshot_command(argparse.Namespace(reason="periodic"))
     assert not state.LEGACY_HOOK_STATE_PATH.exists()
+
+
+def test_sparse_events_keep_paths_only_for_the_same_session(state):
+    def send(data):
+        with patch.object(state.sys, "stdin", io.StringIO(json.dumps(data))):
+            assert state.hook_command(argparse.Namespace(agent="claude")) == 0
+
+    send([])
+    event = {"session_id": SESSION, "hook_event_name": "UserPromptSubmit"}
+    send({**event, "cwd": "/example", "transcript_path": "/example/session.jsonl"})
+    send({**event, "cwd": " ", "transcript_path": None})
+    send(event)
+    assert pane_entry(state)["cwd"] == "/example"
+    assert pane_entry(state)["transcript_path"] == "/example/session.jsonl"
+    send({**event, "session_id": CURRENT_BOOT})
+    assert not pane_entry(state).get("cwd")
+    assert not pane_entry(state).get("transcript_path")
