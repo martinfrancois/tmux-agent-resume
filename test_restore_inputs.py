@@ -145,6 +145,11 @@ class SessionFileTests(unittest.TestCase):
 class SnapshotTests(unittest.TestCase):
     def test_status_summarizes_the_example_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "codex"
+            self.enterContext(patch.multiple(
+                state, CODEX_HOME=home, CODEX_STATE_DB_PATH=home / "state_5.sqlite",
+                GOALS_DB_PATH=home / "goals.sqlite",
+            ))
             paths = state_dir_with_snapshot(Path(directory), SNAPSHOT)
             with patch.multiple(state, **paths):
                 output = captured(state.status_command, argparse.Namespace())
@@ -153,6 +158,11 @@ class SnapshotTests(unittest.TestCase):
 
     def test_status_without_a_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "codex"
+            self.enterContext(patch.multiple(
+                state, CODEX_HOME=home, CODEX_STATE_DB_PATH=home / "state_5.sqlite",
+                GOALS_DB_PATH=home / "goals.sqlite",
+            ))
             root = Path(directory)
             with patch.multiple(state, SNAPSHOT_PATH=root / "missing.json", RESTORE_MARKER_PATH=root / "missing2.json"):
                 output = captured(state.status_command, argparse.Namespace())
