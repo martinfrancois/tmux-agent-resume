@@ -28,7 +28,8 @@ restoration before. Codex uses embedded mode for those failed-update launches.
 
 The setting applies to Codex instances started by this launcher. It does not
 change the user's global Codex configuration or disable the preceding
-unattended update step. Claude restoration does not run this Codex update step.
+unattended update step. Restoring Claude Code, Grok Build or Antigravity CLI does
+not run this Codex update step.
 
 ## Check an update attempt
 
