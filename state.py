@@ -744,8 +744,7 @@ def foreground_session_id(process: Path, lock_dir: Path) -> str | None:
 def interactive_metadata(agent: str, pane_id: str, processes: list[Path]) -> dict[str, Any] | None:
     clients = []
     for process in processes:
-        status = process_stat(process)
-        if status is None or status[1] != status[2] or status[2] <= 0:
+        if not owns_foreground_job(process):
             continue
         arguments = process_arguments(process)[1:]
         if any(arg.partition("=")[0] in {"-p", "--print", "--single", "--prompt",

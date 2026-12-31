@@ -109,3 +109,24 @@ def test_never_guess_a_session_from_stale_arguments_or_hooks(clients, monkeypatc
     (process / "fd/3").symlink_to(state.SESSION_LOCK_DIRS[agent] / f"{FIRST}.lock")
     monkeypatch.setattr(state, "process_stat", lambda process: (1, 25, 99, 100))
     assert metadata() is None
+
+
+@pytest.mark.parametrize("agent", ["grok", "agy"])
+def test_keep_the_session_while_a_child_owns_the_foreground(clients, monkeypatch, agent):
+    process = clients(agent, FIRST)
+    task = process / "task" / process.name
+    task.mkdir(parents=True)
+    (task / "children").write_text("99\n")
+
+    def process_stat(path):
+        if path == process:
+            return (1, 25, 99, 100)
+        assert path == state.Path("/proc/99")
+        return (25, 99, 99, 101)
+
+    monkeypatch.setattr(state, "process_stat", process_stat)
+    monkeypatch.setattr(state, "tmux", lambda *args, **kwargs: subprocess.CompletedProcess([], 0, "editor\n"))
+    metadata = state.interactive_metadata(agent, "%1", [process])
+    assert metadata is not None
+    assert metadata["session_id"] == FIRST
+    assert not metadata["was_running"]
