@@ -1,7 +1,8 @@
 # Contributing
 
 Bug reports, fixes and docs improvements are welcome, especially when a new
-Codex or Claude Code release changes one of the interfaces listed in the README
+Codex CLI, Claude Code, Grok Build or Antigravity CLI release changes one of
+the interfaces listed in the README
 under "Agent interfaces the script depends on". Use invented snapshots and
 session files like the ones under `examples/`, never your own conversations.
 
