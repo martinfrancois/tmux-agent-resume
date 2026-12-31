@@ -240,15 +240,26 @@ def ensure_tmux_socket_parent() -> None:
     Path(TMUX_SOCKET).expanduser().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
+TMUX_TIMEOUT_SECONDS = 15
+
+
 def tmux(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
     ensure_tmux_socket_parent()
-    return subprocess.run(
-        [*tmux_command(), *args],
-        check=check,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+    command = [*tmux_command(), *args]
+    try:
+        return subprocess.run(
+            command,
+            check=check,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=TMUX_TIMEOUT_SECONDS,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired) as error:
+        if check:
+            raise
+        code = 127 if isinstance(error, FileNotFoundError) else 124
+        return subprocess.CompletedProcess(command, code, stdout="", stderr=str(error))
 
 
 def tmux_command() -> list[str]:

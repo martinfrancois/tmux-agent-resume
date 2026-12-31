@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -38,6 +39,21 @@ def captured(function, *args) -> str:
     with redirect_stdout(buffer):
         function(*args)
     return buffer.getvalue()
+
+
+class TmuxCommandTests(unittest.TestCase):
+    def test_timeout_and_missing_binary_respect_check(self):
+        for error in (FileNotFoundError("tmux"), subprocess.TimeoutExpired("tmux", 15)):
+            with self.subTest(error=error), patch.object(state, "ensure_tmux_socket_parent"), patch.object(
+                state.subprocess, "run", side_effect=error
+            ) as run:
+                result = state.tmux(["list-sessions"], check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("tmux", result.stderr)
+                self.assertEqual(run.call_args.kwargs["timeout"], 15)
+                with self.assertRaises(type(error)):
+                    state.tmux(["list-sessions"], check=True)
 
 
 class SessionFileTests(unittest.TestCase):
