@@ -143,6 +143,53 @@ class SessionFileTests(unittest.TestCase):
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_restore_uses_pane_index_without_mutating_snapshot(self):
+        panes = [{"index": 2}, {"index": 0}, {"index": 1}]
+        ordered = state.sorted_panes({"panes": panes})
+        self.assertEqual([p["index"] for p in ordered], [0, 1, 2])
+        self.assertEqual(panes[0]["index"], 2)
+        self.assertEqual(state.sorted_panes({}), [])
+
+    def test_restore_creates_and_selects_panes_in_index_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [str(Path(directory) / name) for name in ("zero", "one", "two")]
+            for path in paths:
+                Path(path).mkdir()
+
+            def window(index):
+                panes = [
+                    {"index": pane, "path": paths[pane], "active": pane == 1}
+                    for pane in (2, 0, 1)
+                ]
+                if index == 0:
+                    for pane in panes:
+                        pane["pane_id"] = f"%{pane['index']}"
+                return {"index": index, "panes": panes}
+
+            commands = []
+            new_ids = iter(f"%{number}" for number in range(100, 106))
+
+            def fake_tmux(args, check=True):
+                commands.append(args)
+                output = ""
+                if args[0] == "new-session":
+                    output = "\x1f".join(("$1", "@1", next(new_ids), "0"))
+                elif args[0] in ("new-window", "split-window"):
+                    output = next(new_ids)
+                elif args[0] == "list-panes":
+                    # tmux places split panes in another order than it created them.
+                    output = "%101\x1f0\n%105\x1f1\n%104\x1f2\n"
+                return subprocess.CompletedProcess(args, 0, stdout=output, stderr="")
+
+            with patch.object(state, "tmux", fake_tmux):
+                captured(state.restore_session, {"name": "work", "windows": [window(0), window(1)]}, False)
+
+        zero, one, two = paths
+        created = [args[args.index("-c") + 1] for args in commands if "-c" in args]
+        self.assertEqual(created, [zero, zero, one, two, one, two])
+        selected = [args[-1] for args in commands if args[0] == "select-pane"]
+        self.assertEqual(selected, ["%102", "%104"])
+
     def status_output(self, directory: str, **paths) -> str:
         """Run the status command without reading the real Codex directory."""
         codex_home = Path(directory) / "codex"

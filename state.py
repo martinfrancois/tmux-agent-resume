@@ -1444,13 +1444,17 @@ def align_panes_to_saved_layout(target: str, saved_layout: str, pane_map: dict[s
         current[position], current[other_position] = current[other_position], current[position]
 
 
+def sorted_panes(window: dict[str, Any]) -> list[dict[str, Any]]:
+    return sorted(window.get("panes") or [], key=lambda pane: pane.get("index", 0))
+
+
 def restore_session(session: dict[str, Any], dry_run: bool) -> None:
     name = session["name"]
     windows = sorted(session.get("windows", []), key=lambda item: item["index"])
     if not windows:
         raise RuntimeError(f"saved tmux session {name!r} has no windows")
     first_window = windows[0]
-    first_pane = (first_window.get("panes") or [{"path": str(HOME)}])[0]
+    first_pane = (sorted_panes(first_window) or [{"path": str(HOME)}])[0]
     command = [
         "new-session", "-d", "-P", "-F",
         "#{session_id}\x1f#{window_id}\x1f#{pane_id}\x1f#{window_index}",
@@ -1471,6 +1475,8 @@ def restore_session(session: dict[str, Any], dry_run: bool) -> None:
     session["_live_session_id"] = live_session_id
 
     pane_map: dict[str, str] = {}
+    # Live pane IDs per window, in saved index order.
+    live_panes = {first_window["index"]: [first_live_pane]}
 
     # Move the automatically allocated first window to its saved index.
     if first_pane.get("pane_id"):
@@ -1483,7 +1489,7 @@ def restore_session(session: dict[str, Any], dry_run: bool) -> None:
         ])
 
     for window in windows[1:]:
-        panes = window.get("panes") or [{"path": str(HOME)}]
+        panes = sorted_panes(window) or [{"path": str(HOME)}]
         first = panes[0]
         new_command = [
             "new-window", "-d", "-P", "-F", "#{pane_id}",
@@ -1494,12 +1500,13 @@ def restore_session(session: dict[str, Any], dry_run: bool) -> None:
         if launch:
             new_command.append(launch)
         new_pane_id = tmux(new_command).stdout.strip()
+        live_panes[window["index"]] = [new_pane_id]
         if first.get("pane_id"):
             pane_map[first["pane_id"]] = new_pane_id
 
     for window in windows:
         target = window_target(live_session_id, window["index"])
-        panes = window.get("panes") or []
+        panes = sorted_panes(window)
         for pane in panes[1:]:
             split_command = [
                 "split-window", "-d", "-P", "-F", "#{pane_id}",
@@ -1509,6 +1516,7 @@ def restore_session(session: dict[str, Any], dry_run: bool) -> None:
             if launch:
                 split_command.append(launch)
             new_pane_id = tmux(split_command).stdout.strip()
+            live_panes[window["index"]].append(new_pane_id)
             # Keep temporary panes balanced so the next split does not hit the
             # minimum size before the exact saved layout is applied below.
             tmux(["select-layout", "-t", target, "tiled"], check=False)
@@ -1520,21 +1528,10 @@ def restore_session(session: dict[str, Any], dry_run: bool) -> None:
             applied = tmux(["select-layout", "-t", target, layout], check=False)
             if applied.returncode == 0:
                 align_panes_to_saved_layout(target, layout, pane_map)
-        live_panes = rows(["list-panes", "-t", target], ["pane_id", "pane_index"])
-        live_panes.sort(key=lambda item: int(item["pane_index"]))
-        saved_panes = sorted(panes, key=lambda item: item["index"])
-        active_saved = next((pane for pane in saved_panes if pane.get("active")), None)
-        active_live_id = pane_map.get(active_saved.get("pane_id")) if active_saved else None
-        selected_live_id = None
-        if active_live_id:
-            tmux(["select-pane", "-t", active_live_id], check=False)
-            selected_live_id = active_live_id
-        elif live_panes:
-            active_position = next((idx for idx, pane in enumerate(saved_panes) if pane.get("active")), 0)
-            if active_position < len(live_panes):
-                tmux(["select-pane", "-t", live_panes[active_position]["pane_id"]], check=False)
-                selected_live_id = live_panes[active_position]["pane_id"]
-        if window.get("zoomed") and selected_live_id:
+        active_position = next((idx for idx, pane in enumerate(panes) if pane.get("active")), 0)
+        selected_live_id = live_panes[window["index"]][active_position]
+        tmux(["select-pane", "-t", selected_live_id], check=False)
+        if window.get("zoomed"):
             tmux(["resize-pane", "-Z", "-t", selected_live_id], check=False)
 
     active_window = next((window for window in windows if window.get("active")), windows[0])
