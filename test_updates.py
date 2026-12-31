@@ -333,7 +333,8 @@ class UpdateTests(unittest.TestCase):
                     (None, None),
                 )
 
-    def test_manual_codex_replacement_prefers_pane_title_over_managed_session_id(self):
+    @patch.object(state, "codex_goal_status", return_value=None)
+    def test_manual_codex_replacement_prefers_pane_title_over_managed_session_id(self, _goal_status):
         pane = {
             "pane_current_command": "codex",
             "pane_id": "%1",
@@ -407,7 +408,8 @@ class UpdateTests(unittest.TestCase):
 
             self.assertEqual(state.root_codex_session_from_process(process), (None, None))
 
-    def test_codex_snapshot_preserves_launch_options_from_selected_root_process(self):
+    @patch.object(state, "codex_goal_status", return_value=None)
+    def test_codex_snapshot_preserves_launch_options_from_selected_root_process(self, _goal_status):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             process = root / "proc" / "123"
