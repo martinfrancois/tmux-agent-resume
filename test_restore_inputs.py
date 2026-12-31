@@ -1,6 +1,7 @@
 """Tests for the parts of state.py that read files and settings. None of them need tmux."""
 
 import argparse
+import contextlib
 import importlib.util
 import io
 import json
@@ -54,6 +55,33 @@ class TmuxCommandTests(unittest.TestCase):
                 self.assertEqual(run.call_args.kwargs["timeout"], 15)
                 with self.assertRaises(type(error)):
                     state.tmux(["list-sessions"], check=True)
+
+    def test_unanswered_tmux_keeps_the_previous_snapshot(self):
+        topology = subprocess.CompletedProcess([], 0, stdout="\x1f".join(
+            ["/tmp/tmux", "1", "$0", "work", "", "@0", "0", "main", "1", "0", "layout",
+             "%0", "1", "0", "/tmp", "1", "claude", ""]
+        ), stderr="")
+        for error in (FileNotFoundError("tmux"), subprocess.TimeoutExpired("tmux", 15)):
+            for answers in ([error], [topology, error]):
+                with self.subTest(error=error, answers=len(answers)), tempfile.TemporaryDirectory() as directory:
+                    saved = Path(directory) / "snapshot.json"
+                    saved.write_text('{"sessions": [{"name": "work"}]}')
+                    before = saved.read_text()
+                    with patch.object(state, "SNAPSHOT_PATH", saved), \
+                         patch.object(state, "locked", contextlib.nullcontext), \
+                         patch.object(state, "ensure_tmux_socket_parent"), \
+                         patch.object(state, "load_hook_state", return_value={}), \
+                         patch.object(state, "agent_metadata",
+                                      side_effect=lambda *_: state.pane_screen_is_busy("%0")), \
+                         patch.object(state.subprocess, "run", side_effect=answers):
+                        captured(state.snapshot_command, argparse.Namespace(reason="periodic"))
+                    self.assertEqual(saved.read_text(), before)
+
+    def test_restore_stops_when_tmux_does_not_list_its_sessions(self):
+        with patch.object(state, "ensure_tmux_socket_parent"), patch.object(
+            state.subprocess, "run", side_effect=subprocess.TimeoutExpired("tmux", 15)
+        ), self.assertRaises(state.TmuxUnavailableError):
+            state.existing_sessions()
 
 
 class SessionFileTests(unittest.TestCase):

@@ -241,6 +241,12 @@ def ensure_tmux_socket_parent() -> None:
 
 
 TMUX_TIMEOUT_SECONDS = 15
+TMUX_TIMED_OUT = 124
+TMUX_NOT_FOUND = 127
+
+
+class TmuxUnavailableError(RuntimeError):
+    """tmux gave no answer, so the state of its sessions and panes is unknown."""
 
 
 def tmux(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -258,8 +264,16 @@ def tmux(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[
     except (FileNotFoundError, subprocess.TimeoutExpired) as error:
         if check:
             raise
-        code = 127 if isinstance(error, FileNotFoundError) else 124
+        code = TMUX_NOT_FOUND if isinstance(error, FileNotFoundError) else TMUX_TIMED_OUT
         return subprocess.CompletedProcess(command, code, stdout="", stderr=str(error))
+
+
+def tmux_query(args: list[str], *, check: bool = False) -> subprocess.CompletedProcess[str]:
+    """Read tmux state without mistaking a missing answer for an empty one."""
+    result = tmux(args, check=check)
+    if result.returncode in (TMUX_TIMED_OUT, TMUX_NOT_FOUND):
+        raise TmuxUnavailableError(result.stderr)
+    return result
 
 
 def tmux_command() -> list[str]:
@@ -283,7 +297,7 @@ def query_rows(
 ) -> tuple[int, list[dict[str, str]]]:
     separator = "\x1f"
     fmt = separator.join(f"#{{{field}}}" for field in fields)
-    result = tmux([*args, "-F", fmt], check=check)
+    result = tmux_query([*args, "-F", fmt], check=check)
     if result.returncode != 0:
         return result.returncode, []
     return result.returncode, parse_rows(result.stdout, fields, separator)
@@ -723,7 +737,7 @@ def codex_session_from_pane_title(pane_title: str) -> tuple[str | None, str | No
 
 
 def pane_screen_is_busy(pane_id: str) -> bool:
-    result = tmux(["capture-pane", "-p", "-t", pane_id, "-S", "-20"], check=False)
+    result = tmux_query(["capture-pane", "-p", "-t", pane_id, "-S", "-20"])
     return result.returncode == 0 and bool(BUSY_RE.search(result.stdout))
 
 
@@ -770,7 +784,7 @@ def interactive_metadata(agent: str, pane_id: str, processes: list[Path]) -> dic
     if not session_id:
         return unknown
     # Only inspect the live footer. Past replies can quote the cancel shortcut.
-    result = tmux(["capture-pane", "-p", "-t", pane_id], check=False)
+    result = tmux_query(["capture-pane", "-p", "-t", pane_id])
     footer = result.stdout.rstrip().rpartition("\n")[2] if result.returncode == 0 else ""
     marker = r"^\s*esc to cancel\b" if agent == "agy" else r"\bCtrl\+c:cancel\b"
     return {
@@ -1078,9 +1092,13 @@ def warn_about_codex_state(snapshot: dict[str, Any]) -> None:
 
 def snapshot_command(args: argparse.Namespace) -> int:
     with locked():
-        snapshot = collect_snapshot(args.reason)
+        try:
+            snapshot = collect_snapshot(args.reason)
+        except TmuxUnavailableError as error:
+            print(f"tmux did not answer: {error}", file=sys.stderr)
+            snapshot = None
         if snapshot is None:
-            print("tmux was unavailable during shutdown; retained the previous snapshot.")
+            print("tmux was unavailable; retained the previous snapshot.")
             return 0
         warn_about_codex_state(snapshot)
         if hook_state_moved() and HOOK_STATE_PATH.exists():
