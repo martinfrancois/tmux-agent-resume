@@ -143,29 +143,30 @@ class SessionFileTests(unittest.TestCase):
 
 
 class SnapshotTests(unittest.TestCase):
+    def status_output(self, directory: str, **paths) -> str:
+        """Run the status command without reading the real Codex directory."""
+        codex_home = Path(directory) / "codex"
+        codex = {
+            "CODEX_HOME": codex_home,
+            "CODEX_STATE_DB_PATH": codex_home / "state_5.sqlite",
+            "GOALS_DB_PATH": codex_home / "goals_1.sqlite",
+        }
+        with patch.multiple(state, **codex, **paths), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(state.status_command(argparse.Namespace()), 0)
+        return output.getvalue()
+
     def test_status_summarizes_the_example_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory) / "codex"
-            self.enterContext(patch.multiple(
-                state, CODEX_HOME=home, CODEX_STATE_DB_PATH=home / "state_5.sqlite",
-                GOALS_DB_PATH=home / "goals.sqlite",
-            ))
-            paths = state_dir_with_snapshot(Path(directory), SNAPSHOT)
-            with patch.multiple(state, **paths):
-                output = captured(state.status_command, argparse.Namespace())
+            output = self.status_output(directory, **state_dir_with_snapshot(Path(directory), SNAPSHOT))
         self.assertIn("contents: 2 sessions, 4 panes, 1 Codex panes, 1 Claude panes, 1 active turns, 0 active goals", output)
         self.assertIn("captured: 2026-09-01T10:00:00+00:00 (periodic)", output)
 
     def test_status_without_a_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory) / "codex"
-            self.enterContext(patch.multiple(
-                state, CODEX_HOME=home, CODEX_STATE_DB_PATH=home / "state_5.sqlite",
-                GOALS_DB_PATH=home / "goals.sqlite",
-            ))
             root = Path(directory)
-            with patch.multiple(state, SNAPSHOT_PATH=root / "missing.json", RESTORE_MARKER_PATH=root / "missing2.json"):
-                output = captured(state.status_command, argparse.Namespace())
+            output = self.status_output(
+                directory, SNAPSHOT_PATH=root / "missing.json", RESTORE_MARKER_PATH=root / "missing2.json"
+            )
         self.assertIn("captured: never", output)
 
     def test_dry_run_lists_sessions_and_never_calls_tmux(self):
