@@ -749,9 +749,9 @@ def foreground_session_id(process: Path, lock_dir: Path) -> str | None:
         for descriptor in (process / "fd").iterdir():
             try:
                 target = Path(os.readlink(descriptor))
-            except FileNotFoundError:
-                continue
-            if target.parent != directory or target.suffix != ".lock":
+                if target.suffix != ".lock" or target.parent.resolve() != directory:
+                    continue
+            except (OSError, RuntimeError):
                 continue
             try:
                 session_id = str(uuid.UUID(target.stem))

@@ -130,3 +130,31 @@ def test_keep_the_session_while_a_child_owns_the_foreground(clients, monkeypatch
     assert metadata is not None
     assert metadata["session_id"] == FIRST
     assert not metadata["was_running"]
+
+
+def test_unreadable_descriptor_before_session_lock(tmp_path, monkeypatch):
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    fd = tmp_path / "fd"
+    fd.mkdir()
+    (fd / "1").touch()
+    (fd / "2").touch()
+
+    def readlink(path):
+        if path.name == "1":
+            raise PermissionError
+        return str(locks / (FIRST + ".lock"))
+
+    monkeypatch.setattr(state.os, "readlink", readlink)
+    assert state.foreground_session_id(tmp_path, locks) == FIRST
+
+
+def test_session_lock_through_directory_alias(tmp_path):
+    locks = tmp_path / "locks"
+    locks.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(locks, target_is_directory=True)
+    fd = tmp_path / "fd"
+    fd.mkdir()
+    (fd / "1").symlink_to(alias / (FIRST + ".lock"))
+    assert state.foreground_session_id(tmp_path, locks) == FIRST
