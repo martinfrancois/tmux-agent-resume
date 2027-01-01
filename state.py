@@ -250,7 +250,6 @@ class TmuxUnavailableError(RuntimeError):
 
 
 def tmux(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
-    ensure_tmux_socket_parent()
     command = [*tmux_command(), *args]
     try:
         return subprocess.run(
@@ -1468,6 +1467,7 @@ def restore_session(session: dict[str, Any], dry_run: bool) -> None:
     print(f"restore tmux session {name!r} ({len(windows)} windows)")
     if dry_run:
         return
+    ensure_tmux_socket_parent()
     created = tmux(command).stdout.strip().split("\x1f")
     if len(created) != 4:
         raise RuntimeError(f"tmux returned unexpected new-session metadata: {created!r}")
@@ -1567,9 +1567,20 @@ def ordered_snapshot_sessions(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     )
 
 
+@contextmanager
+def preserve_tmux_socket():
+    """Keep a snapshot socket override scoped to the restore operation."""
+    global TMUX_SOCKET
+    original_socket = TMUX_SOCKET
+    try:
+        yield
+    finally:
+        TMUX_SOCKET = original_socket
+
+
 def restore_command(args: argparse.Namespace) -> int:
     global TMUX_SOCKET
-    with restore_locked():
+    with restore_locked(), preserve_tmux_socket():
         with locked():
             snapshot = read_json(SNAPSHOT_PATH, {})
             if not isinstance(snapshot, dict) or not snapshot.get("sessions"):
