@@ -34,7 +34,7 @@ not run this Codex update step.
 ## Check an update attempt
 
 State files live in `$XDG_STATE_HOME/codex-tmux-resume`, or
-`~/.local/state/codex-tmux-resume` when `XDG_STATE_HOME` is unset.
+`~/.local/state/codex-tmux-resume` when `XDG_STATE_HOME` is unset or blank.
 
 - `update.log` contains the updater's output.
 - `update-boot.json` records the boot ID, attempt time, and exit status.
