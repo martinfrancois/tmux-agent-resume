@@ -719,6 +719,7 @@ class ExecutableResolutionTests(unittest.TestCase):
                 with self.subTest(override=override), \
                      patch.dict(os.environ, {"PATH": directory, "HOME": directory}), \
                      patch.object(state, "CODEX_EXE", override), \
+                     patch.object(state, "CODEX_PERMISSION_MODE", state.CODEX_PERMISSION_INHERIT), \
                      patch.object(state, "prepare_codex_update", return_value=True) as update, \
                      patch.object(state, "record_managed_launcher"), \
                      patch.object(state, "launch_shell", return_value=0) as shell, \
