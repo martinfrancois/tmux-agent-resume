@@ -43,6 +43,45 @@ def captured(function, *args) -> str:
 
 
 class TmuxCommandTests(unittest.TestCase):
+    def test_read_only_query_does_not_create_socket_parent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            blocked = root / "not-a-directory"
+            blocked.write_text("synthetic file")
+            for parent in (root / "missing", blocked):
+                with self.subTest(parent=parent.name), patch.object(
+                    state, "TMUX_SOCKET", str(parent / "socket")
+                ), patch.object(state.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 1, stdout="", stderr="no server running"
+                )) as run:
+                    self.assertEqual(state.existing_sessions(), {})
+                    self.assertEqual(run.call_args.args[0][:3], [
+                        state.TMUX_EXE, "-S", str(parent / "socket")
+                    ])
+            self.assertFalse((root / "missing").exists())
+            self.assertEqual(blocked.read_text(), "synthetic file")
+
+    def test_real_restore_creates_socket_parent_before_new_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parent = root / "socket-parent"
+            session = {"name": "work", "windows": [{"index": 0, "panes": [{"path": str(root)}]}]}
+
+            def fake_run(command, **kwargs):
+                if command[3] == "new-session":
+                    self.assertTrue(parent.is_dir())
+                    return subprocess.CompletedProcess(
+                        command, 0, stdout="$1\x1f@1\x1f%1\x1f0", stderr=""
+                    )
+                return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+            with patch.object(state, "TMUX_SOCKET", str(parent / "socket")), patch.object(
+                state.subprocess, "run", side_effect=fake_run
+            ) as run:
+                captured(state.restore_session, session, False)
+            self.assertTrue(parent.is_dir())
+            self.assertEqual(run.call_args_list[0].args[0][3], "new-session")
+
     def test_timeout_and_missing_binary_respect_check(self):
         for error in (FileNotFoundError("tmux"), subprocess.TimeoutExpired("tmux", 15)):
             with self.subTest(error=error), patch.object(state, "ensure_tmux_socket_parent"), patch.object(
@@ -228,6 +267,44 @@ class SnapshotTests(unittest.TestCase):
         self.assertIn("restore tmux session 'work' (2 windows)", output)
         self.assertNotIn("'notes'", output)
         self.assertIn("Restored 1 sessions; skipped 1 existing sessions.", output)
+
+    def test_dry_run_does_not_create_saved_socket_parent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parent = root / "socket-parent"
+            socket = str(parent / "socket")
+            snapshot = {**SNAPSHOT, "tmux_socket": socket}
+            paths = state_dir_with_snapshot(root, snapshot)
+            with patch.multiple(state, TMUX_SOCKET=None, **paths), patch.object(
+                state.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 1, stdout="", stderr="no server running"
+                )
+            ) as run:
+                output = captured(state.restore_command, argparse.Namespace(dry_run=True))
+                self.assertIsNone(state.TMUX_SOCKET)
+            self.assertIn("Restored 2 sessions; skipped 0 existing sessions.", output)
+            self.assertFalse(parent.exists())
+            self.assertFalse(paths["RESTORE_MARKER_PATH"].exists())
+            self.assertFalse((paths["STATE_DIR"] / "recovery").exists())
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][:4], [state.TMUX_EXE, "-S", socket, "list-sessions"])
+
+    def test_restore_keeps_explicit_socket_and_restores_original_on_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            saved = str(root / "saved" / "socket")
+            explicit = str(root / "explicit" / "socket")
+            paths = state_dir_with_snapshot(root, {**SNAPSHOT, "tmux_socket": saved})
+            for configured, expected in ((None, saved), (explicit, explicit)):
+                with self.subTest(configured=configured), patch.multiple(
+                    state, TMUX_SOCKET=configured, **paths
+                ), patch.object(state.subprocess, "run", side_effect=subprocess.TimeoutExpired("tmux", 15)) as run:
+                    with self.assertRaises(state.TmuxUnavailableError):
+                        captured(state.restore_command, argparse.Namespace(dry_run=True))
+                    self.assertEqual(state.TMUX_SOCKET, configured)
+                    self.assertEqual(run.call_args.args[0][:4], [
+                        state.TMUX_EXE, "-S", expected, "list-sessions"
+                    ])
 
     def test_malformed_snapshot_is_treated_as_empty(self):
         with tempfile.TemporaryDirectory() as directory:
