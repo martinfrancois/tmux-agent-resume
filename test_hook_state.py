@@ -5,6 +5,7 @@ import fcntl
 import importlib.util
 import io
 import json
+import shlex
 import threading
 from pathlib import Path
 from unittest.mock import patch
@@ -129,3 +130,52 @@ def test_sparse_events_keep_paths_only_for_the_same_session(state):
     send({**event, "session_id": CURRENT_BOOT})
     assert not pane_entry(state).get("cwd")
     assert not pane_entry(state).get("transcript_path")
+
+
+@pytest.mark.parametrize("value", [None, "", " \t "])
+def test_directory_environment_defaults(monkeypatch, tmp_path, value):
+    names = ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME",
+             "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in names:
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    spec = importlib.util.spec_from_file_location("resume_state", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    with patch("os.access", return_value=False):
+        spec.loader.exec_module(module)
+    assert module.CODEX_HOME == tmp_path / ".codex"
+    assert module.CLAUDE_HOME == tmp_path / ".claude"
+    assert module.GROK_HOME == tmp_path / ".grok"
+    assert module.STATE_DIR == tmp_path / ".local/state/codex-tmux-resume"
+    assert module.RUNTIME_ROOT == Path(f"/run/user/{module.os.getuid()}")
+    assert module.HOOK_DIR == module.STATE_DIR
+    command = module.pane_launch_command({"codex": {"session_id": SESSION}})
+    assert f"XDG_CONFIG_HOME={tmp_path / '.config'}" in shlex.split(command)
+    assert not any(part.startswith("XDG_RUNTIME_DIR=") for part in shlex.split(command))
+
+
+@pytest.mark.parametrize("prefix", ["~/", ""])
+def test_directory_environment_keeps_explicit_paths(monkeypatch, tmp_path, prefix):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    names = ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME",
+             "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME")
+    for name in names:
+        value = f"{prefix}{name} with spaces" if prefix else str(tmp_path / f"{name} with spaces")
+        monkeypatch.setenv(name, value)
+    spec = importlib.util.spec_from_file_location("resume_state", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    with patch("os.access", return_value=True):
+        spec.loader.exec_module(module)
+    expected = {name: tmp_path / f"{name} with spaces" for name in names}
+    assert module.CODEX_HOME == expected["CODEX_HOME"]
+    assert module.CLAUDE_HOME == expected["CLAUDE_CONFIG_DIR"]
+    assert module.GROK_HOME == expected["GROK_HOME"]
+    assert module.STATE_DIR == expected["XDG_STATE_HOME"] / module.APP
+    assert module.RUNTIME_ROOT == expected["XDG_RUNTIME_DIR"]
+    assert module.HOOK_DIR == expected["XDG_RUNTIME_DIR"] / module.APP
+    command = shlex.split(module.pane_launch_command({"codex": {"session_id": SESSION}}))
+    for name, value in expected.items():
+        assert f"{name}={value}" in command

@@ -100,7 +100,10 @@ user service. `state.py launch` passes the settings on into the restored panes.
 | `CODEX_HOME`, `CLAUDE_CONFIG_DIR` | `~/.codex`, `~/.claude` | Where the agents keep hooks, sessions and transcripts. |
 | `XDG_CONFIG_HOME` | `~/.config` | Configuration directory forwarded into restored panes. |
 | `XDG_STATE_HOME` | `~/.local/state` | Parent of the `codex-tmux-resume` state directory. |
-| `XDG_RUNTIME_DIR` | `/run/user/<uid>` | Parent of the `codex-tmux-resume` hook-state directory. If it isn't writable, hook records go to the state directory instead. Forwarded into restored panes only when already set. |
+| `XDG_RUNTIME_DIR` | `/run/user/<uid>` | Parent of the `codex-tmux-resume` hook-state directory. If it isn't writable, hook records go to the state directory instead. Forwarded into restored panes only when non-blank. |
+
+Directory variables use their defaults when unset or blank; an explicit leading
+`~` expands to the user's home directory.
 
 Both `bypass` and `interrupted` mean an agent acts after a reboot without
 anyone at the keyboard. Turn them on only on a machine and user account where

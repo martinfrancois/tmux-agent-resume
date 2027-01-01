@@ -27,12 +27,17 @@ from pathlib import Path
 from typing import Any
 
 
+def env_path(name: str, default: Path) -> Path:
+    value = os.environ.get(name, "")
+    return Path(value).expanduser() if value.strip() else default
+
+
 APP = "codex-tmux-resume"
 HOME = Path.home()
-CODEX_HOME = Path(os.environ.get("CODEX_HOME", HOME / ".codex")).expanduser()
-CLAUDE_HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR", HOME / ".claude")).expanduser()
-STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / APP
-RUNTIME_ROOT = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+CODEX_HOME = env_path("CODEX_HOME", HOME / ".codex")
+CLAUDE_HOME = env_path("CLAUDE_CONFIG_DIR", HOME / ".claude")
+STATE_DIR = env_path("XDG_STATE_HOME", HOME / ".local/state") / APP
+RUNTIME_ROOT = env_path("XDG_RUNTIME_DIR", Path(f"/run/user/{os.getuid()}"))
 # Hook records are keyed by boot ID, so they belong in the per-boot runtime
 # directory. On a disk under heavy writeback a single write there can stall
 # longer than the agents' hook timeout.
@@ -54,7 +59,7 @@ CODEX_EXE = os.environ.get("CODEX_TMUX_RESUME_CODEX_BIN") or shutil.which("codex
 CLAUDE_EXE = os.environ.get("CODEX_TMUX_RESUME_CLAUDE_BIN") or shutil.which("claude")
 GROK_EXE = os.environ.get("CODEX_TMUX_RESUME_GROK_BIN") or shutil.which("grok")
 AGY_EXE = os.environ.get("CODEX_TMUX_RESUME_AGY_BIN") or shutil.which("agy")
-GROK_HOME = Path(os.environ.get("GROK_HOME", HOME / ".grok")).expanduser()
+GROK_HOME = env_path("GROK_HOME", HOME / ".grok")
 SESSION_LOCK_DIRS = {
     "grok": GROK_HOME / "agent-host/session-leases",
     "agy": HOME / ".gemini/antigravity-cli/presence",
@@ -1364,7 +1369,7 @@ def pane_launch_command(pane: dict[str, Any]) -> str | None:
         "HOME": str(HOME),
         "CODEX_HOME": str(CODEX_HOME),
         "CLAUDE_CONFIG_DIR": str(CLAUDE_HOME),
-        "XDG_CONFIG_HOME": os.environ.get("XDG_CONFIG_HOME", str(HOME / ".config")),
+        "XDG_CONFIG_HOME": str(env_path("XDG_CONFIG_HOME", HOME / ".config")),
         "XDG_STATE_HOME": str(STATE_DIR.parent),
         "CODEX_TMUX_RESUME_TMUX_BIN": TMUX_EXE,
         "CODEX_TMUX_RESUME_CODEX_BIN": CODEX_EXE or "",
@@ -1379,8 +1384,8 @@ def pane_launch_command(pane: dict[str, Any]) -> str | None:
         "PATH": os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin",
         "SHELL": os.environ.get("SHELL") or "/bin/bash",
     }
-    if os.environ.get("XDG_RUNTIME_DIR"):
-        environment["XDG_RUNTIME_DIR"] = os.environ["XDG_RUNTIME_DIR"]
+    if os.environ.get("XDG_RUNTIME_DIR", "").strip():
+        environment["XDG_RUNTIME_DIR"] = str(env_path("XDG_RUNTIME_DIR", RUNTIME_ROOT))
     command = [
         ENV_EXE,
         *(f"{key}={value}" for key, value in environment.items()),
