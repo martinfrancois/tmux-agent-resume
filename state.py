@@ -32,6 +32,21 @@ def env_path(name: str, default: Path) -> Path:
     return Path(value).expanduser() if value.strip() else default
 
 
+def resolve_executable(override: str | None, default_name: str | None = None) -> str | None:
+    name = override or default_name
+    if not name:
+        return None
+    if "/" in name or name.startswith("~"):
+        try:
+            return str(Path(name).expanduser().absolute())
+        except RuntimeError:
+            return override
+    found = shutil.which(name)
+    # Keep an unresolved explicit override so a restored pane cannot silently
+    # switch to the default executable when the configured one is missing.
+    return str(Path(found).absolute()) if found else override
+
+
 APP = "codex-tmux-resume"
 HOME = Path.home()
 CODEX_HOME = env_path("CODEX_HOME", HOME / ".codex")
@@ -54,11 +69,11 @@ CLAUDE_SETTINGS_PATH = CLAUDE_HOME / "settings.json"
 GOALS_DB_PATH = CODEX_HOME / "goals_1.sqlite"
 # Replace this internal lookup when a supported pane-to-thread mapping exists: https://github.com/martinfrancois/tmux-agent-resume/issues/4
 CODEX_STATE_DB_PATH = CODEX_HOME / "state_5.sqlite"
-TMUX_EXE = os.environ.get("CODEX_TMUX_RESUME_TMUX_BIN") or shutil.which("tmux") or "tmux"
-CODEX_EXE = os.environ.get("CODEX_TMUX_RESUME_CODEX_BIN") or shutil.which("codex")
-CLAUDE_EXE = os.environ.get("CODEX_TMUX_RESUME_CLAUDE_BIN") or shutil.which("claude")
-GROK_EXE = os.environ.get("CODEX_TMUX_RESUME_GROK_BIN") or shutil.which("grok")
-AGY_EXE = os.environ.get("CODEX_TMUX_RESUME_AGY_BIN") or shutil.which("agy")
+TMUX_EXE = resolve_executable(os.environ.get("CODEX_TMUX_RESUME_TMUX_BIN"), "tmux") or "tmux"
+CODEX_EXE = resolve_executable(os.environ.get("CODEX_TMUX_RESUME_CODEX_BIN"), "codex")
+CLAUDE_EXE = resolve_executable(os.environ.get("CODEX_TMUX_RESUME_CLAUDE_BIN"), "claude")
+GROK_EXE = resolve_executable(os.environ.get("CODEX_TMUX_RESUME_GROK_BIN"), "grok")
+AGY_EXE = resolve_executable(os.environ.get("CODEX_TMUX_RESUME_AGY_BIN"), "agy")
 GROK_HOME = env_path("GROK_HOME", HOME / ".grok")
 SESSION_LOCK_DIRS = {
     "grok": GROK_HOME / "agent-host/session-leases",
@@ -1712,9 +1727,14 @@ def launch_command(args: argparse.Namespace) -> int:
                  "grok": "grok.com", "agy": "antigravity.google"}
         wait_for_network(hosts[args.agent])
 
-    executable = {"codex": CODEX_EXE, "claude": CLAUDE_EXE, "grok": GROK_EXE, "agy": AGY_EXE}[args.agent]
+    executable = resolve_executable(
+        {"codex": CODEX_EXE, "claude": CLAUDE_EXE, "grok": GROK_EXE, "agy": AGY_EXE}[args.agent]
+    )
     display_name = AGENT_NAMES[args.agent]
-    if not executable or not Path(executable).is_file() or not os.access(executable, os.X_OK):
+    if (
+        not executable or not Path(executable).is_absolute()
+        or not Path(executable).is_file() or not os.access(executable, os.X_OK)
+    ):
         print(f"{args.agent} executable not found; opening a shell instead", file=sys.stderr)
         return launch_shell(cwd)
     if args.agent == "codex":

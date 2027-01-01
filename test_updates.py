@@ -686,5 +686,74 @@ class UpdateTests(unittest.TestCase):
             self.assertNotIn("check_for_update_on_startup=false", command)
 
 
+class ExecutableResolutionTests(unittest.TestCase):
+    def test_import_resolves_all_executable_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = root / "bin with spaces"
+            bin_dir.mkdir()
+            names = ("tmux", "codex", "claude", "grok", "agy")
+            for name in names:
+                executable = bin_dir / name
+                executable.write_text("#!/bin/sh\nexit 0\n")
+                executable.chmod(0o700)
+            for use_paths in (False, True):
+                with self.subTest(use_paths=use_paths):
+                    overrides = {
+                        f"CODEX_TMUX_RESUME_{name.upper()}_BIN": f"~/bin with spaces/{name}" if use_paths else name
+                        for name in names
+                    }
+                    fresh = load_state_with_settings(HOME=str(root), PATH=str(bin_dir), **overrides)
+                    for name in names:
+                        self.assertEqual(getattr(fresh, f"{name.upper()}_EXE"), str(bin_dir / name))
+
+    def test_launch_resolves_bare_and_tilde_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            executable = root / "synthetic-codex"
+            executable.write_text("#!/bin/sh\nexit 0\n")
+            executable.chmod(0o700)
+            args = argparse.Namespace(agent="codex", session_id="saved-conversation", cwd=directory,
+                                      goal_status="complete", continue_turn=False)
+            for override in (executable.name, f"~/{executable.name}"):
+                with self.subTest(override=override), \
+                     patch.dict(os.environ, {"PATH": directory, "HOME": directory}), \
+                     patch.object(state, "CODEX_EXE", override), \
+                     patch.object(state, "prepare_codex_update", return_value=True) as update, \
+                     patch.object(state, "record_managed_launcher"), \
+                     patch.object(state, "launch_shell", return_value=0) as shell, \
+                     patch.object(state.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                    self.assertEqual(state.launch_command(args), 0)
+                    update.assert_called_once_with(str(executable), network_checked=False)
+                    run.assert_called_once_with([str(executable), "resume", "saved-conversation"], cwd=root)
+                    shell.assert_called_once_with(root)
+
+    def test_missing_or_non_executable_override_does_not_launch_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            default = root / "codex"
+            default.write_text("#!/bin/sh\nexit 0\n")
+            default.chmod(0o700)
+            blocked = root / "not-executable"
+            blocked.touch()
+            args = argparse.Namespace(agent="codex", session_id="saved-conversation", cwd=directory,
+                                      goal_status="complete", continue_turn=False)
+            for override in ("missing-codex", str(blocked)):
+                with self.subTest(override=override), \
+                     patch.dict(os.environ, {"PATH": directory, "HOME": directory}), \
+                     patch.object(state, "CODEX_EXE", override), \
+                     patch.object(state, "prepare_codex_update") as update, \
+                     patch.object(state, "record_managed_launcher"), \
+                     patch.object(state, "launch_shell", return_value=0) as shell, \
+                     patch.object(state.subprocess, "run") as run:
+                    self.assertEqual(state.launch_command(args), 0)
+                    update.assert_not_called()
+                    run.assert_not_called()
+                    shell.assert_called_once_with(root)
+                fresh = load_state_with_settings(HOME=directory, PATH=directory, CODEX_TMUX_RESUME_CODEX_BIN=override)
+                parts = shlex.split(fresh.pane_launch_command({"codex": {"session_id": "saved-conversation"}}))
+                self.assertIn(f"CODEX_TMUX_RESUME_CODEX_BIN={override}", parts)
+
+
 if __name__ == "__main__":
     unittest.main()
