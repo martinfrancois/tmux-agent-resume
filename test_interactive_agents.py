@@ -141,6 +141,8 @@ def test_keep_the_session_while_a_child_owns_the_foreground(clients, monkeypatch
     ("agy", ["--prompt-json", "{}"]),
     ("grok", ["-p", "invented prompt"]),
     ("agy", ["-p=invented prompt"]),
+    ("agy", ["-i", "--", "-prompt", "invented prompt"]),
+    ("agy", ["--prompt-interactive=initial", "-prompt", "invented prompt"]),
     ("grok", ["--print=invented prompt"]),
     ("grok", ["--single", "--", "positional"]),
 ])
@@ -158,6 +160,14 @@ def test_ignore_noninteractive_clients(clients, monkeypatch, agent, options):
     ("agy", ["--conversation", FIRST, "--", "--prompt-json={}"]),
     ("agy", ["-i", "invented prompt"]),
     ("agy", ["-prompt-interactive", "invented prompt"]),
+    ("agy", ["-i", "-prompt"]),
+    ("agy", ["--prompt-interactive", "-prompt-json"]),
+    ("agy", ["-prompt-interactive", "-prompt-file=example.txt"]),
+    ("agy", ["-i", "--prompt"]),
+    ("agy", ["-i", "--", "--", "-prompt"]),
+    ("agy", ["-prompt-interactive=-prompt"]),
+    ("agy", ["--model", "-prompt"]),
+    ("agy", ["-model", "-prompt-json"]),
 ])
 def test_keep_interactive_clients_with_prompt_like_positionals(clients, monkeypatch, agent, options):
     process = clients(agent, FIRST, *options)

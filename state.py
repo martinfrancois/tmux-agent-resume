@@ -785,15 +785,21 @@ def foreground_session_id(process: Path, lock_dir: Path) -> str | None:
 
 def is_noninteractive_invocation(agent: str, arguments: list[str]) -> bool:
     """Recognize one-shot flags before positional arguments."""
-    for argument in arguments:
+    remaining = iter(arguments)
+    for argument in remaining:
         if argument == "--":
             break
-        name = argument.partition("=")[0]
+        name, equals, _ = argument.partition("=")
         if agent == "agy" and re.match(r"^-[^-].", name):
             # Go accepts single-dash long flags as well as double-dash flags.
             name = "-" + name
         if name in {"-p", "--print", "--single", "--prompt", "--prompt-file", "--prompt-json"}:
             return True
+        if agent == "agy" and not equals and (
+            name in LAUNCH_VALUE_OPTIONS[agent] or name in {"-i", "--prompt-interactive", "--conversation"}
+        ):
+            # String flags consume their next token even if it looks like a flag or --.
+            next(remaining, None)
     return False
 
 
