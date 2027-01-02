@@ -456,13 +456,14 @@ def owns_foreground_job(process_dir: Path) -> bool:
 
 def process_arguments(process_dir: Path) -> list[str]:
     try:
-        return [
-            item.decode(errors="ignore")
-            for item in (process_dir / "cmdline").read_bytes().split(b"\0")
-            if item
-        ]
+        raw = (process_dir / "cmdline").read_bytes()
     except OSError:
         return []
+    if raw.endswith(b"\0"):
+        raw = raw[:-1]
+    if not raw:
+        return []
+    return [item.decode(errors="ignore") for item in raw.split(b"\0")]
 
 
 def is_codex_app_server(process_dir: Path) -> bool:
@@ -783,6 +784,14 @@ def foreground_session_id(process: Path, lock_dir: Path) -> str | None:
     return next(iter(sessions)) if len(sessions) == 1 else None
 
 
+AGY_VALUE_OPTIONS = frozenset(LAUNCH_VALUE_OPTIONS["agy"]) | {
+    "--add-dir", "--agent", "--conversation", "--hub-port", "--i",
+    "--input-format", "--json-schema", "--log-file", "--output-format",
+    "--print-timeout", "--project", "--prompt-interactive", "--r",
+    "--resume", "--settings",
+}
+
+
 def is_noninteractive_invocation(agent: str, arguments: list[str]) -> bool:
     """Recognize one-shot flags before positional arguments."""
     remaining = iter(arguments)
@@ -790,15 +799,15 @@ def is_noninteractive_invocation(agent: str, arguments: list[str]) -> bool:
         if argument == "--":
             break
         name, equals, _ = argument.partition("=")
-        if agent == "agy" and re.match(r"^-[^-].", name):
-            # Go accepts single-dash long flags as well as double-dash flags.
+        if agent == "agy" and re.match(r"^-[^-]", name):
+            # Go accepts single-dash and double-dash forms for every flag.
             name = "-" + name
-        if name in {"-p", "--print", "--single", "--prompt", "--prompt-file", "--prompt-json"}:
-            return True
-        if agent == "agy" and not equals and (
-            name in LAUNCH_VALUE_OPTIONS[agent] or name in {"-i", "--prompt-interactive", "--conversation"}
+        if name in {"-p", "--print", "--single", "--prompt", "--prompt-file", "--prompt-json"} or (
+            agent == "agy" and name == "--p"
         ):
-            # String flags consume their next token even if it looks like a flag or --.
+            return True
+        if agent == "agy" and not equals and name in AGY_VALUE_OPTIONS:
+            # Value flags consume their next token even if it looks like a flag or --.
             next(remaining, None)
     return False
 
