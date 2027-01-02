@@ -23,7 +23,7 @@ def clients(tmp_path, monkeypatch):
         process = tmp_path / session_id
         (process / "fd").mkdir(parents=True)
         (process / "fd/3").symlink_to(locks[agent] / f"{session_id}.lock")
-        (process / "cmdline").write_bytes("\0".join([agent, *options]).encode())
+        (process / "cmdline").write_bytes(("\0".join([agent, *options]) + "\0").encode())
         return process
 
     return create
@@ -141,6 +141,8 @@ def test_keep_the_session_while_a_child_owns_the_foreground(clients, monkeypatch
     ("agy", ["--prompt-json", "{}"]),
     ("grok", ["-p", "invented prompt"]),
     ("agy", ["-p=invented prompt"]),
+    ("agy", ["--p", "invented prompt"]),
+    ("agy", ["-i", "", "--prompt", "invented prompt"]),
     ("agy", ["-i", "--", "-prompt", "invented prompt"]),
     ("agy", ["--prompt-interactive=initial", "-prompt", "invented prompt"]),
     ("grok", ["--print=invented prompt"]),
@@ -161,6 +163,10 @@ def test_ignore_noninteractive_clients(clients, monkeypatch, agent, options):
     ("agy", ["-i", "invented prompt"]),
     ("agy", ["-prompt-interactive", "invented prompt"]),
     ("agy", ["-i", "-prompt"]),
+    ("agy", ["--i", "-prompt"]),
+    ("agy", ["--log-file", "-prompt"]),
+    ("agy", ["--add-dir", "-prompt"]),
+    ("agy", ["-r", "-prompt"]),
     ("agy", ["--prompt-interactive", "-prompt-json"]),
     ("agy", ["-prompt-interactive", "-prompt-file=example.txt"]),
     ("agy", ["-i", "--prompt"]),
