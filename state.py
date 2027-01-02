@@ -783,14 +783,27 @@ def foreground_session_id(process: Path, lock_dir: Path) -> str | None:
     return next(iter(sessions)) if len(sessions) == 1 else None
 
 
+def is_noninteractive_invocation(agent: str, arguments: list[str]) -> bool:
+    """Recognize one-shot flags before positional arguments."""
+    for argument in arguments:
+        if argument == "--":
+            break
+        name = argument.partition("=")[0]
+        if agent == "agy" and re.match(r"^-[^-].", name):
+            # Go accepts single-dash long flags as well as double-dash flags.
+            name = "-" + name
+        if name in {"-p", "--print", "--single", "--prompt", "--prompt-file", "--prompt-json"}:
+            return True
+    return False
+
+
 def interactive_metadata(agent: str, pane_id: str, processes: list[Path]) -> dict[str, Any] | None:
     clients = []
     for process in processes:
         if not owns_foreground_job(process):
             continue
         arguments = process_arguments(process)[1:]
-        if any(arg.partition("=")[0] in {"-p", "--print", "--single", "--prompt",
-                                          "--prompt-file", "--prompt-json"} for arg in arguments):
+        if is_noninteractive_invocation(agent, arguments):
             continue
         clients.append((process, arguments))
     if not clients:

@@ -132,6 +132,51 @@ def test_keep_the_session_while_a_child_owns_the_foreground(clients, monkeypatch
     assert not metadata["was_running"]
 
 
+@pytest.mark.parametrize("agent,options", [
+    ("agy", ["-prompt", "invented prompt"]),
+    ("agy", ["-prompt-file=example.txt"]),
+    ("agy", ["-prompt-json", "{}"]),
+    ("agy", ["--prompt", "invented prompt"]),
+    ("agy", ["--prompt-file=example.txt"]),
+    ("agy", ["--prompt-json", "{}"]),
+    ("grok", ["-p", "invented prompt"]),
+    ("agy", ["-p=invented prompt"]),
+    ("grok", ["--print=invented prompt"]),
+    ("grok", ["--single", "--", "positional"]),
+])
+def test_ignore_noninteractive_clients(clients, monkeypatch, agent, options):
+    process = clients(agent, FIRST, *options)
+    monkeypatch.setattr(state, "tmux", lambda *args, **kwargs: subprocess.CompletedProcess([], 0, "shortcuts\n"))
+    assert state.interactive_metadata(agent, "%1", [process]) is None
+
+
+@pytest.mark.parametrize("agent,options", [
+    ("grok", ["--resume", FIRST, "--", "-p"]),
+    ("grok", ["--", "--print=invented prompt"]),
+    ("grok", ["-prompt"]),
+    ("agy", ["--", "-prompt", "invented prompt"]),
+    ("agy", ["--conversation", FIRST, "--", "--prompt-json={}"]),
+    ("agy", ["-i", "invented prompt"]),
+    ("agy", ["-prompt-interactive", "invented prompt"]),
+])
+def test_keep_interactive_clients_with_prompt_like_positionals(clients, monkeypatch, agent, options):
+    process = clients(agent, FIRST, *options)
+    monkeypatch.setattr(state, "tmux", lambda *args, **kwargs: subprocess.CompletedProcess([], 0, "shortcuts\n"))
+    metadata = state.interactive_metadata(agent, "%1", [process])
+    assert metadata is not None
+    assert metadata["session_id"] == FIRST
+    assert not metadata["was_running"]
+
+
+def test_one_shot_does_not_hide_interactive_client(clients, monkeypatch):
+    one_shot = clients("agy", FIRST, "-prompt=invented prompt")
+    interactive = clients("agy", SECOND, "--", "--prompt")
+    monkeypatch.setattr(state, "tmux", lambda *args, **kwargs: subprocess.CompletedProcess([], 0, "shortcuts\n"))
+    metadata = state.interactive_metadata("agy", "%1", [one_shot, interactive])
+    assert metadata is not None
+    assert metadata["session_id"] == SECOND
+
+
 def test_unreadable_descriptor_before_session_lock(tmp_path, monkeypatch):
     locks = tmp_path / "locks"
     locks.mkdir()
